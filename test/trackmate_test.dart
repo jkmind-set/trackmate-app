@@ -10,7 +10,9 @@ import 'package:http/testing.dart';
 import 'package:trackmate_app/api/trackmate_client.dart';
 import 'package:trackmate_app/screens/home_screen.dart';
 import 'package:trackmate_app/state/status_provider.dart';
+import 'package:trackmate_app/widgets/camera_view.dart';
 import 'package:trackmate_app/widgets/face.dart';
+import 'package:trackmate_app/widgets/mjpeg_parser.dart';
 
 void main() {
   group('TrackMateClient & models', () {
@@ -148,6 +150,71 @@ void main() {
         ),
       );
     });
+
+    test('builds camera stream and snapshot URIs with verified boot topic', () {
+      final client = TrackMateClient(baseUrl: 'http://192.168.1.230:8090');
+      final stream = client.cameraStreamUri();
+      final snap = client.cameraSnapshotUri();
+
+      expect(stream, isNotNull);
+      expect(stream!.host, '192.168.1.230');
+      expect(stream.port, 8080);
+      expect(stream.path, '/stream');
+      expect(
+        stream.toString(),
+        contains('topic=/ascamera/camera_publisher/rgb0/image'),
+      );
+      expect(stream.toString(), isNot(contains('%2F')));
+      expect(stream.queryParameters['type'], 'mjpeg');
+
+      expect(snap, isNotNull);
+      expect(snap!.port, 8080);
+      expect(snap.path, '/snapshot');
+      expect(
+        snap.toString(),
+        contains('topic=/ascamera/camera_publisher/rgb0/image'),
+      );
+      expect(snap.toString(), isNot(contains('%2F')));
+      client.close();
+    });
+  });
+
+  group('MjpegFrameParser', () {
+    test('extracts multiple JPEG frames across 1-byte chunk boundaries', () {
+      final parser = MjpegFrameParser();
+      final payload = <int>[
+        // Multipart header junk before first SOI
+        0x2D, 0x2D, 0x62, 0x6F, 0x75, 0x6E, 0x64, 0x0D, 0x0A,
+        // Frame 1: FF D8 01 02 FF D9
+        0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9,
+        // Boundary junk
+        0x0D, 0x0A, 0x2D, 0x2D,
+        // Frame 2: FF D8 AA BB CC FF D9
+        0xFF, 0xD8, 0xAA, 0xBB, 0xCC, 0xFF, 0xD9,
+      ];
+
+      final found = <List<int>>[];
+      for (final b in payload) {
+        found.addAll(parser.addChunk([b]));
+      }
+
+      expect(found.length, 2);
+      expect(found[0], [0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9]);
+      expect(found[1], [0xFF, 0xD8, 0xAA, 0xBB, 0xCC, 0xFF, 0xD9]);
+    });
+
+    test('resets safely when frame exceeds maxBufferBytes without EOI', () {
+      final parser = MjpegFrameParser(maxBufferBytes: 8);
+      // Unterminated huge frame followed by a valid small frame
+      final frames1 = parser.addChunk([
+        0xFF, 0xD8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      ]);
+      expect(frames1, isEmpty);
+
+      final frames2 = parser.addChunk([0xFF, 0xD8, 0x42, 0xFF, 0xD9]);
+      expect(frames2.length, 1);
+      expect(frames2.first, [0xFF, 0xD8, 0x42, 0xFF, 0xD9]);
+    });
   });
 
   group('UI widgets', () {
@@ -240,6 +307,30 @@ void main() {
       expect(find.text('⚡ 82%'), findsOneWidget);
       // Ensure no duplicate Icon(Icons.bolt) next to the ⚡ text pill
       expect(find.byIcon(Icons.bolt), findsNothing);
+    });
+
+    testWidgets('HomeScreen exposes Camera tab and pauses when offline',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            statusProvider
+                .overrideWith((ref) => Stream.value(TrackMateStatus.offline)),
+            roomsProvider.overrideWith((ref) async => const []),
+          ],
+          child: const MaterialApp(home: HomeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Camera'), findsOneWidget);
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CameraView), findsOneWidget);
+      expect(find.text('OFFLINE'), findsOneWidget);
+      expect(find.text('Live'), findsOneWidget);
+      expect(find.text('Snap'), findsOneWidget);
     });
   });
 }

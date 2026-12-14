@@ -20,11 +20,12 @@ TrackMate (ROS 2 Humble · Pi 5)
 
 ---
 
-## Features (v1)
+## Features
 
 - **Expressive Robot Face (`lib/widgets/face.dart`)**: `CustomPainter` eyes matching `rasp-display` moods (`idle`, `navigating`, `exploring`, `recovering`, `arrived`, `sleepy`, `charging ⚡`, `offline`), glancing into turns (`-angular_z`) with discrete 4.5 s blinks.
-- **3×2 Room Deck + Controls (`lib/screens/home_screen.dart`)**: Highlights TrackMate's current room (`Here`) and active Nav2 destination (`X.X m`), plus 1-tap **Find Me** (`POST /api/localize`) and red **STOP** (`POST /api/stop`).
+- **3×2 Room Deck + Controls (`lib/screens/home_screen.dart`)**: Highlights TrackMate's current room (`Here`) and active Nav2 destination (`X.X m`), long-press any room to set AMCL location (`POST /api/pose/<room>`), plus 1-tap **Find Me** (`POST /api/localize`) and red **STOP** (`POST /api/stop`).
 - **Live Mini-Map (`lib/widgets/mini_map.dart`)**: Renders `/api/map.png` (`house.pgm`) with room markers, dashed line to the active target room, live robot dot + heading arrow, pose-uncertainty hint, and quick **Find Me / STOP** buttons.
+- **Visibility-Gated Camera Tab (`lib/widgets/camera_view.dart`)**: Streams TrackMate's Aurora 930 RGB feed from `web_video_server` on port `8080` (`/ascamera/camera_publisher/rgb0/image`). Automatically stops the HTTP stream when you switch tabs, open Settings, or background the app, and includes a **Snap** (snapshot-on-tap) fallback mode plus a quick **STOP** button.
 - **Honest Battery & Charging Pill**: Shows `⚡ 82%` / `⚡ Full` while charging and **`Battery ?`** whenever the bridge reports `battery_stale: true` or `battery_pct: null` — never freezes an old percentage.
 - **Secure Token Storage (`lib/screens/settings_screen.dart`)**: Stores the bridge URL and Bearer token in Android Keystore via `flutter_secure_storage`. The saved token is never echoed back in plain text, never logged, and never committed to Git. A `401 Unauthorized` response surfaces a clear *"check the API token in Settings"* banner with a quick Settings shortcut.
 
@@ -58,9 +59,8 @@ Every push to `main` also builds debug and release APKs via `.github/workflows/a
 
 ---
 
-## Deliberately Not in v1 (Future Enhancements)
+## Future Enhancements
 
-- **Camera tab**: Live `web_video_server` MJPEG stream (port `8080`).
 - **Manual joystick**: Requires a dedicated bridge endpoint with a server-side dead-man watchdog that zeroes `cmd_vel` on disconnect through the clamped velocity path.
 - **Push / local notifications**: Arrived, low battery, or stuck alerts (foreground service or lightweight relay).
 - **QR pairing**: Scan a QR code displayed on `rasp-display` to transfer bridge URL + API token without typing.

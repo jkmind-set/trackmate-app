@@ -227,11 +227,50 @@ class TrackMateClient {
   static const _getTimeout = Duration(milliseconds: 1500);
   static const _postTimeout = Duration(seconds: 4);
 
+  /// Live boot configuration for TrackMate's Aurora 930 RGB stream via web_video_server.
+  static const int defaultCameraPort = 8080;
+  static const String defaultCameraTopic =
+      '/ascamera/camera_publisher/rgb0/image';
+
   void close() {
     if (_ownsHttp) _http.close();
   }
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
+
+  /// Derives the camera server origin (`http://<trackmate-host>:8080`) from [baseUrl].
+  Uri? _cameraBaseUri(int port) {
+    if (baseUrl.isEmpty) return null;
+    final parsed = Uri.tryParse(baseUrl);
+    if (parsed == null || parsed.host.isEmpty) return null;
+    return Uri(scheme: parsed.scheme, host: parsed.host, port: port);
+  }
+
+  /// MJPEG stream URL served by `web_video_server` on TrackMate.
+  /// Note: `web_video_server` expects raw `/` in `topic=` (does not decode `%2F`).
+  Uri? cameraStreamUri({
+    int port = defaultCameraPort,
+    String topic = defaultCameraTopic,
+    int quality = 70,
+  }) {
+    final origin = _cameraBaseUri(port);
+    if (origin == null) return null;
+    final cleanTopic = topic.trim();
+    return Uri.parse(
+      '${origin.origin}/stream?topic=$cleanTopic&type=mjpeg&quality=$quality',
+    );
+  }
+
+  /// Single-frame JPEG snapshot URL served by `web_video_server` on TrackMate.
+  Uri? cameraSnapshotUri({
+    int port = defaultCameraPort,
+    String topic = defaultCameraTopic,
+  }) {
+    final origin = _cameraBaseUri(port);
+    if (origin == null) return null;
+    final cleanTopic = topic.trim();
+    return Uri.parse('${origin.origin}/snapshot?topic=$cleanTopic');
+  }
 
   Map<String, String> get _authHeaders => {
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',

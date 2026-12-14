@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/trackmate_client.dart';
 import '../state/status_provider.dart';
+import '../widgets/camera_view.dart';
 import '../widgets/face.dart';
 import '../widgets/mini_map.dart';
 import 'settings_screen.dart';
@@ -21,11 +22,16 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _tab = 0;
+  bool _settingsOpen = false;
 
-  void _openSettings() {
-    Navigator.of(context).push(
+  Future<void> _openSettings() async {
+    setState(() => _settingsOpen = true);
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
     );
+    if (mounted) {
+      setState(() => _settingsOpen = false);
+    }
   }
 
   Future<void> _guard(Future<String> Function(TrackMateClient) action) async {
@@ -101,20 +107,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       body: _tab == 0
           ? _faceTab(status, rooms)
-          : Padding(
-              padding: const EdgeInsets.all(12),
-              child: MiniMap(
-                onFindMe:
-                    status.online ? () => _guard((c) => c.localize()) : null,
-                onStop: status.online ? () => _guard((c) => c.stop()) : null,
-              ),
-            ),
+          : _tab == 1
+              ? Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: MiniMap(
+                    onFindMe:
+                        status.online ? () => _guard((c) => c.localize()) : null,
+                    onStop:
+                        status.online ? () => _guard((c) => c.stop()) : null,
+                  ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: CameraView(
+                    active: _tab == 2 && !_settingsOpen && status.online,
+                    onStop:
+                        status.online ? () => _guard((c) => c.stop()) : null,
+                  ),
+                ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.face), label: 'Face'),
           NavigationDestination(icon: Icon(Icons.map), label: 'Map'),
+          NavigationDestination(icon: Icon(Icons.videocam), label: 'Camera'),
         ],
       ),
     );
