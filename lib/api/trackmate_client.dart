@@ -320,6 +320,8 @@ class TrackMateClient {
 
   Future<String> goToRoom(String roomId) =>
       _post('/api/go/${Uri.encodeComponent(roomId)}');
+  Future<String> setPoseRoom(String roomId) =>
+      _post('/api/pose/${Uri.encodeComponent(roomId)}');
   Future<String> stop() => _post('/api/stop');
   Future<String> localize() => _post('/api/localize');
   Future<String> explore(bool start) =>

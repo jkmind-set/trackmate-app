@@ -110,6 +110,9 @@ void main() {
       expect(seenAuth, 'Bearer secret-123');
       expect(seenPath, '/api/stop');
 
+      expect(await authed.setPoseRoom('study'), 'E-STOP triggered');
+      expect(seenPath, '/api/pose/study');
+
       final unauthed = TrackMateClient(
         baseUrl: 'http://192.168.1.230:8090',
         token: 'wrong',

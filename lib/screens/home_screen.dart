@@ -265,6 +265,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _confirmSetRoom(Room room) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Set location to ${room.name}?'),
+        content: Text(
+          'Tell TrackMate it is currently parked in ${room.name} (seeds AMCL pose).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Set Here'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _guard((c) => c.setPoseRoom(room.id));
+    }
+  }
+
   Widget _roomTile({
     required Room room,
     required bool online,
@@ -299,6 +324,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: online ? () => _guard((c) => c.goToRoom(room.id)) : null,
+        onLongPress: online ? () => _confirmSetRoom(room) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Column(
