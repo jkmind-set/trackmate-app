@@ -1,0 +1,327 @@
+/// Typed client for the TrackMate HTTP bridge (trackmate_api, port 8090).
+///
+/// Mirrors the contract rasp-display uses:
+///   `GET  /api/health`      -> liveness check
+///   `GET  /api/status`      -> telemetry, battery, pose, mood
+///   `GET  /api/rooms`       -> named rooms + map metadata
+///   `GET  /api/map.png`     -> rendered house map
+///   `POST /api/go/<room>`   -> Nav2 goal to a named room   (Bearer token)
+///   `POST /api/stop`        -> E-STOP                      (Bearer token)
+///   `POST /api/localize`    -> "Find Me" scan-match        (Bearer token)
+///   `POST /api/explore/...` -> frontier explorer start/stop (Bearer token)
+library;
+
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+class TrackMateApiException implements Exception {
+  const TrackMateApiException(
+    this.message, {
+    this.statusCode,
+    this.isUnauthorized = false,
+  });
+
+  final String message;
+  final int? statusCode;
+  final bool isUnauthorized;
+
+  @override
+  String toString() => message;
+}
+
+class MapMeta {
+  const MapMeta({
+    required this.width,
+    required this.height,
+    required this.resolution,
+    required this.originX,
+    required this.originY,
+  });
+
+  final int width;
+  final int height;
+  final double resolution;
+  final double originX;
+  final double originY;
+
+  factory MapMeta.fromJson(Map<String, dynamic> j) => MapMeta(
+        width: (j['width'] as num?)?.toInt() ?? 0,
+        height: (j['height'] as num?)?.toInt() ?? 0,
+        resolution: (j['resolution'] as num?)?.toDouble() ?? 0.05,
+        originX: (j['origin_x'] as num?)?.toDouble() ?? 0,
+        originY: (j['origin_y'] as num?)?.toDouble() ?? 0,
+      );
+
+  /// World (map frame) -> map image pixel coordinates (matches trackmate_api & rasp-display).
+  ({double px, double py}) worldToPixel(double x, double y) {
+    final px = (x - originX) / resolution;
+    final py = (height - 1) - (y - originY) / resolution;
+    return (px: px, py: py);
+  }
+}
+
+class Room {
+  const Room({
+    required this.id,
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.yaw,
+    this.description = '',
+  });
+
+  final String id;
+  final String name;
+  final double x;
+  final double y;
+  final double yaw;
+  final String description;
+
+  factory Room.fromJson(Map<String, dynamic> j) => Room(
+        id: j['id'] as String,
+        name: j['name'] as String? ?? j['id'] as String,
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        yaw: (j['yaw'] as num?)?.toDouble() ?? 0,
+        description: j['description'] as String? ?? '',
+      );
+}
+
+class TrackMateStatus {
+  const TrackMateStatus({
+    required this.online,
+    required this.mood,
+    required this.statusText,
+    required this.moving,
+    required this.localizing,
+    required this.navState,
+    required this.charging,
+    required this.lowBattery,
+    required this.batteryStale,
+    this.batteryMv,
+    this.batteryPct,
+    this.batteryV,
+    this.roomId,
+    this.roomLabel,
+    this.targetRoom,
+    this.targetLabel,
+    this.distanceRemaining,
+    this.poseX = 0,
+    this.poseY = 0,
+    this.poseYaw = 0,
+    this.poseKnown = false,
+    this.poseUncertainty,
+    this.angularZ = 0,
+    this.mapMeta,
+  });
+
+  final bool online;
+
+  /// idle | navigating | exploring | recovering | arrived | sleepy |
+  /// charging | offline  (computed by the bridge, same as rasp-display)
+  final String mood;
+  final String statusText;
+  final bool moving;
+  final bool localizing;
+
+  /// idle | navigating | recovering | arrived | failed | stopped |
+  /// localized | low_confidence | offline
+  final String navState;
+  final bool charging;
+  final bool lowBattery;
+
+  /// True when the battery topic has gone silent past the bridge's
+  /// staleness window — batteryPct/batteryV are null then. Never show
+  /// a frozen percentage.
+  final bool batteryStale;
+  final int? batteryMv;
+  final int? batteryPct;
+  final double? batteryV;
+  final String? roomId;
+  final String? roomLabel;
+  final String? targetRoom;
+  final String? targetLabel;
+  final double? distanceRemaining;
+  final double poseX;
+  final double poseY;
+  final double poseYaw;
+  final bool poseKnown;
+  final double? poseUncertainty;
+  final double angularZ;
+  final MapMeta? mapMeta;
+
+  static const offline = TrackMateStatus(
+    online: false,
+    mood: 'offline',
+    statusText: 'TrackMate is offline',
+    moving: false,
+    localizing: false,
+    navState: 'offline',
+    charging: false,
+    lowBattery: false,
+    batteryStale: false,
+  );
+
+  factory TrackMateStatus.fromJson(Map<String, dynamic> j) {
+    final pose = (j['pose'] as Map<String, dynamic>?) ?? const {};
+    final vel = (j['velocity'] as Map<String, dynamic>?) ?? const {};
+    final meta = j['map_meta'] as Map<String, dynamic>?;
+    return TrackMateStatus(
+      online: j['online'] as bool? ?? true,
+      mood: j['mood'] as String? ?? 'idle',
+      statusText: j['status_text'] as String? ?? '',
+      moving: j['moving'] as bool? ?? false,
+      localizing: j['localizing'] as bool? ?? false,
+      navState: j['nav_state'] as String? ?? 'idle',
+      charging: j['charging'] as bool? ?? false,
+      lowBattery: j['low_battery'] as bool? ?? false,
+      batteryStale: j['battery_stale'] as bool? ?? false,
+      batteryMv: (j['battery_mv'] as num?)?.toInt(),
+      batteryPct: (j['battery_pct'] as num?)?.toInt(),
+      batteryV: (j['battery_v'] as num?)?.toDouble(),
+      roomId: j['room'] as String?,
+      roomLabel: j['room_label'] as String?,
+      targetRoom: j['target_room'] as String?,
+      targetLabel: j['target_label'] as String?,
+      distanceRemaining: (j['distance_remaining'] as num?)?.toDouble(),
+      poseX: (pose['x'] as num?)?.toDouble() ?? 0,
+      poseY: (pose['y'] as num?)?.toDouble() ?? 0,
+      poseYaw: (pose['yaw'] as num?)?.toDouble() ?? 0,
+      poseKnown: pose['known'] as bool? ?? false,
+      poseUncertainty: (pose['uncertainty'] as num?)?.toDouble(),
+      angularZ: (vel['angular_z'] as num?)?.toDouble() ?? 0,
+      mapMeta: meta == null ? null : MapMeta.fromJson(meta),
+    );
+  }
+}
+
+String normalizeBaseUrl(String raw) {
+  final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
+  if (trimmed.isEmpty) return '';
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return 'http://$trimmed';
+  }
+  return trimmed;
+}
+
+class TrackMateClient {
+  TrackMateClient({
+    required String baseUrl,
+    this.token = '',
+    http.Client? httpClient,
+  })  : baseUrl = normalizeBaseUrl(baseUrl),
+        _http = httpClient ?? http.Client(),
+        _ownsHttp = httpClient == null;
+
+  /// e.g. http://192.168.1.230:8090
+  final String baseUrl;
+
+  /// Bearer token for POST endpoints. Empty = bridge auth disabled.
+  /// Stored via flutter_secure_storage; never logged.
+  final String token;
+
+  final http.Client _http;
+  final bool _ownsHttp;
+
+  static const _getTimeout = Duration(milliseconds: 1500);
+  static const _postTimeout = Duration(seconds: 4);
+
+  void close() {
+    if (_ownsHttp) _http.close();
+  }
+
+  Uri _uri(String path) => Uri.parse('$baseUrl$path');
+
+  Map<String, String> get _authHeaders => {
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
+  /// Returns null when TrackMate is unreachable (powered off / off Wi-Fi).
+  Future<TrackMateStatus?> fetchStatus() async {
+    if (baseUrl.isEmpty) return null;
+    try {
+      final resp = await _http.get(_uri('/api/status')).timeout(_getTimeout);
+      if (resp.statusCode != 200) return null;
+      return TrackMateStatus.fromJson(
+          jsonDecode(resp.body) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Room>> fetchRooms() async {
+    final resp = await _http.get(_uri('/api/rooms')).timeout(_getTimeout);
+    if (resp.statusCode != 200) {
+      throw TrackMateApiException(
+        'Failed to load rooms (HTTP ${resp.statusCode})',
+        statusCode: resp.statusCode,
+      );
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final rawRooms = data['rooms'] as List<dynamic>? ?? const [];
+    return rawRooms
+        .map((r) => Room.fromJson(r as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<int>> fetchMapPng() async {
+    final resp = await _http
+        .get(_uri('/api/map.png'))
+        .timeout(const Duration(milliseconds: 2500));
+    if (resp.statusCode != 200) {
+      throw TrackMateApiException(
+        'Failed to load map (HTTP ${resp.statusCode})',
+        statusCode: resp.statusCode,
+      );
+    }
+    return resp.bodyBytes;
+  }
+
+  String _extractError(http.Response resp, String fallbackPath) {
+    try {
+      final decoded = jsonDecode(resp.body);
+      if (decoded is Map<String, dynamic> && decoded['error'] is String) {
+        return decoded['error'] as String;
+      }
+    } catch (_) {
+      // fall through
+    }
+    return '$fallbackPath: HTTP ${resp.statusCode}';
+  }
+
+  Future<String> _post(String path) async {
+    final resp = await _http
+        .post(_uri(path), headers: _authHeaders)
+        .timeout(_postTimeout);
+    if (resp.statusCode == 401) {
+      throw const TrackMateApiException(
+        'Unauthorized — check the API token in Settings',
+        statusCode: 401,
+        isUnauthorized: true,
+      );
+    }
+    if (resp.statusCode >= 400) {
+      throw TrackMateApiException(
+        _extractError(resp, path),
+        statusCode: resp.statusCode,
+      );
+    }
+    try {
+      final decoded = jsonDecode(resp.body);
+      if (decoded is Map<String, dynamic> && decoded['message'] is String) {
+        return decoded['message'] as String;
+      }
+    } catch (_) {
+      // ignore
+    }
+    return 'OK';
+  }
+
+  Future<String> goToRoom(String roomId) =>
+      _post('/api/go/${Uri.encodeComponent(roomId)}');
+  Future<String> stop() => _post('/api/stop');
+  Future<String> localize() => _post('/api/localize');
+  Future<String> explore(bool start) =>
+      _post('/api/explore/${start ? 'start' : 'stop'}');
+}

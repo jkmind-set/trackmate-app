@@ -1,0 +1,337 @@
+/// Home screen: robot face, status line, battery pill, room deck, E-STOP.
+/// Mirrors rasp-display's companion mode; map lives in a second tab.
+library;
+
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/trackmate_client.dart';
+import '../state/status_provider.dart';
+import '../widgets/face.dart';
+import '../widgets/mini_map.dart';
+import 'settings_screen.dart';
+
+class HomeScreen extends ConsumerStatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  int _tab = 0;
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+    );
+  }
+
+  Future<void> _guard(Future<String> Function(TrackMateClient) action) async {
+    final client = ref.read(clientProvider);
+    if (client == null) return;
+    try {
+      final msg = await action(client);
+      // Trigger immediate status poll so face/status updates right away.
+      ref.read(statusRefreshTickProvider.notifier).state++;
+      if (!mounted) return;
+      if (msg.isNotEmpty && msg != 'OK') {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } on TrackMateApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            action: e.isUnauthorized
+                ? SnackBarAction(label: 'Settings', onPressed: _openSettings)
+                : null,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status =
+        ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
+    final rooms = ref.watch(roomsProvider).valueOrNull ?? const <Room>[];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF090C12),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: !status.online
+                    ? const Color(0xFF475569)
+                    : status.lowBattery && !status.charging
+                        ? const Color(0xFFF59E0B)
+                        : const Color(0xFF34D399),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text('TrackMate'),
+          ],
+        ),
+        actions: [
+          Center(child: _batteryPill(status)),
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Settings',
+            onPressed: _openSettings,
+          ),
+        ],
+      ),
+      body: _tab == 0
+          ? _faceTab(status, rooms)
+          : Padding(
+              padding: const EdgeInsets.all(12),
+              child: MiniMap(
+                onFindMe:
+                    status.online ? () => _guard((c) => c.localize()) : null,
+                onStop: status.online ? () => _guard((c) => c.stop()) : null,
+              ),
+            ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.face), label: 'Face'),
+          NavigationDestination(icon: Icon(Icons.map), label: 'Map'),
+        ],
+      ),
+    );
+  }
+
+  Widget _batteryPill(TrackMateStatus s) {
+    final String label;
+    final Color fg;
+    final Color bg;
+    final Color border;
+
+    if (!s.online) {
+      label = 'Offline';
+      fg = const Color(0xFF94A3B8);
+      bg = const Color(0xFF131924);
+      border = Colors.white12;
+    } else if (s.batteryStale || s.batteryPct == null) {
+      label = 'Battery ?';
+      fg = const Color(0xFFF59E0B);
+      bg = const Color(0x28F59E0B);
+      border = const Color(0x66F59E0B);
+    } else if (s.charging) {
+      final pct = s.batteryPct!;
+      label = pct >= 98 ? '⚡ Full' : '⚡ $pct%';
+      fg = const Color(0xFF34D399);
+      bg = const Color(0x2634D399);
+      border = const Color(0x5534D399);
+    } else if (s.lowBattery) {
+      label = '${s.batteryPct}%';
+      fg = const Color(0xFFF59E0B);
+      bg = const Color(0x28F59E0B);
+      border = const Color(0x66F59E0B);
+    } else {
+      final vStr = s.batteryV != null ? ' · ${s.batteryV!.toStringAsFixed(1)}V' : '';
+      label = '${s.batteryPct}%$vStr';
+      fg = const Color(0xFF34D399);
+      bg = const Color(0x2434D399);
+      border = const Color(0x4D34D399);
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(right: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fg,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget _faceTab(TrackMateStatus status, List<Room> rooms) {
+    final isNavigating = status.navState == 'navigating';
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        RobotFace(mood: status.mood, angularZ: status.angularZ),
+        const SizedBox(height: 8),
+        Text(
+          status.statusText,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+        ),
+        if (status.online && status.poseKnown && status.roomLabel != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            status.charging
+                ? 'Docked in ${status.roomLabel}'
+                : 'Nearest room: ${status.roomLabel}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+          ),
+        ],
+        const SizedBox(height: 20),
+        // 3x2 room deck, matching rasp-display.
+        if (rooms.isNotEmpty)
+          GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.25,
+            children: [
+              for (final room in rooms)
+                _roomTile(
+                  room: room,
+                  online: status.online,
+                  isCurrent: status.online &&
+                      !status.moving &&
+                      status.poseKnown &&
+                      status.roomId == room.id,
+                  isTarget: status.online &&
+                      isNavigating &&
+                      status.targetRoom == room.id,
+                  distanceRemaining: status.distanceRemaining,
+                ),
+            ],
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              status.online
+                  ? 'Loading rooms...'
+                  : 'Connect to TrackMate Wi-Fi to load rooms',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF94A3B8)),
+            ),
+          ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: status.online
+                    ? () => _guard((c) => c.localize())
+                    : null,
+                icon: const Icon(Icons.my_location),
+                label: const Text('Find Me'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFDC2626),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed:
+                    status.online ? () => _guard((c) => c.stop()) : null,
+                icon: const Icon(Icons.stop_circle),
+                label: const Text('STOP'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _roomTile({
+    required Room room,
+    required bool online,
+    required bool isCurrent,
+    required bool isTarget,
+    required double? distanceRemaining,
+  }) {
+    final bg = isTarget
+        ? const Color(0x2EF59E0B)
+        : isCurrent
+            ? const Color(0x2438BDF8)
+            : const Color(0xFF131924);
+    final border = isTarget
+        ? const Color(0x99F59E0B)
+        : isCurrent
+            ? const Color(0x8C38BDF8)
+            : Colors.white12;
+    final sub = isTarget
+        ? (distanceRemaining != null
+            ? '${distanceRemaining.toStringAsFixed(1)} m'
+            : 'Going...')
+        : isCurrent
+            ? 'Here'
+            : '';
+
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: online ? () => _guard((c) => c.goToRoom(room.id)) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                room.name,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: online ? Colors.white : Colors.white38,
+                ),
+              ),
+              if (sub.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  sub,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isTarget
+                        ? const Color(0xFFFBBF24)
+                        : const Color(0xFF38BDF8),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
