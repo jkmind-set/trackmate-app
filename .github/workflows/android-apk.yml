@@ -32,11 +32,27 @@ jobs:
       - name: Run unit & widget tests
         run: flutter test
 
+      - name: Compute build metadata
+        id: meta
+        run: |
+          APP_VERSION=$(awk '/^version:/ {print $2}' pubspec.yaml | tr -d '\r')
+          SHORT_SHA="${GITHUB_SHA::7}"
+          SAFE_VERSION="${APP_VERSION//+/.}"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=trackmate-v${SAFE_VERSION}-${SHORT_SHA}.apk" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=trackmate-app-v${SAFE_VERSION}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
       - name: Build release APK
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --dart-define=APP_VERSION=${{ steps.meta.outputs.app_version }} \
+            --dart-define=GIT_SHA=${{ steps.meta.outputs.short_sha }}
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/${{ steps.meta.outputs.apk_name }}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v5
         with:
-          name: trackmate-app-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: build/app/outputs/flutter-apk/${{ steps.meta.outputs.apk_name }}

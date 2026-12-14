@@ -167,6 +167,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             },
             child: const Text('Clear saved token'),
           ),
+          const SizedBox(height: 24),
+          const Text(
+            'TrackMate v${String.fromEnvironment('APP_VERSION', defaultValue: '0.2.0+2')} (${String.fromEnvironment('GIT_SHA', defaultValue: 'local')})',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          ),
         ],
       ),
     );
