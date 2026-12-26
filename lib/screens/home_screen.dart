@@ -2,6 +2,7 @@
 /// Mirrors rasp-display's companion mode; map lives in a second tab.
 library;
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

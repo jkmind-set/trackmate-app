@@ -3,6 +3,7 @@
 /// and never displayed back in plain text or logged after saving.
 library;
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
