@@ -204,7 +204,7 @@ class TrackMateStatus {
 }
 
 String normalizeBaseUrl(String raw) {
-  final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
+  final trimmed = raw.trim();
   if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return '';
   final withScheme =
       (trimmed.startsWith('http://') || trimmed.startsWith('https://'))
@@ -217,7 +217,7 @@ String normalizeBaseUrl(String raw) {
       parsed.host.isEmpty) {
     return '';
   }
-  return withScheme;
+  return withScheme.replaceAll(RegExp(r'/+$'), '');
 }
 
 class TrackMateClient {
