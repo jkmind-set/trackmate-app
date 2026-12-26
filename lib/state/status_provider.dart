@@ -18,7 +18,7 @@ class ConnectionSettings {
   final String token;
 
   static const defaults =
-      ConnectionSettings(baseUrl: 'http://192.168.1.230:8090', token: '');
+      ConnectionSettings(baseUrl: 'http://trackmate:8090', token: '');
 }
 
 const _storage = FlutterSecureStorage();
