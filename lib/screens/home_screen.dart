@@ -2,7 +2,6 @@
 /// Mirrors rasp-display's companion mode; map lives in a second tab.
 library;
 
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,6 +33,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<void> _confirmUnpluggedAndRetry(
+      Future<String> Function(TrackMateClient) action) async {
+    final client = ref.read(clientProvider);
+    if (client == null) return;
+    try {
+      await client.confirmUnplugged();
+      if (!mounted) return;
+      await _guard(action);
+    } on TrackMateApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            action: e.needsSettings
+                ? SnackBarAction(label: 'Settings', onPressed: _openSettings)
+                : null,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _guard(Future<String> Function(TrackMateClient) action) async {
     final client = ref.read(clientProvider);
     if (client == null) return;
@@ -53,10 +80,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
+            duration: Duration(seconds: e.canConfirmUnplugged ? 7 : 4),
             content: Text(e.message),
-            action: e.isUnauthorized
-                ? SnackBarAction(label: 'Settings', onPressed: _openSettings)
-                : null,
+            action: e.canConfirmUnplugged
+                ? SnackBarAction(
+                    label: 'I unplugged it',
+                    onPressed: () => _confirmUnpluggedAndRetry(action),
+                  )
+                : e.needsSettings
+                    ? SnackBarAction(
+                        label: 'Settings', onPressed: _openSettings)
+                    : null,
           ),
         );
     } catch (e) {

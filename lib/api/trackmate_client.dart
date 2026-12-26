@@ -6,6 +6,7 @@
 ///   `GET  /api/rooms`       -> named rooms + map metadata
 ///   `GET  /api/map.png`     -> rendered house map
 ///   `POST /api/go/<room>`   -> Nav2 goal to a named room   (Bearer token)
+///   `POST /api/unplug`      -> confirm float-rail unplugged (Bearer token)
 ///   `POST /api/stop`        -> E-STOP                      (Bearer token)
 ///   `POST /api/localize`    -> "Find Me" scan-match        (Bearer token)
 ///   `POST /api/explore/...` -> frontier explorer start/stop (Bearer token)
@@ -20,11 +21,17 @@ class TrackMateApiException implements Exception {
     this.message, {
     this.statusCode,
     this.isUnauthorized = false,
+    this.isForbidden = false,
+    this.canConfirmUnplugged = false,
   });
 
   final String message;
   final int? statusCode;
   final bool isUnauthorized;
+  final bool isForbidden;
+  final bool canConfirmUnplugged;
+
+  bool get needsSettings => isUnauthorized || isForbidden;
 
   @override
   String toString() => message;
@@ -198,11 +205,19 @@ class TrackMateStatus {
 
 String normalizeBaseUrl(String raw) {
   final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
-  if (trimmed.isEmpty) return '';
-  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-    return 'http://$trimmed';
+  if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return '';
+  final withScheme =
+      (trimmed.startsWith('http://') || trimmed.startsWith('https://'))
+          ? trimmed
+          : 'http://$trimmed';
+  final parsed = Uri.tryParse(withScheme);
+  if (parsed == null ||
+      (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+      !parsed.hasAuthority ||
+      parsed.host.isEmpty) {
+    return '';
   }
-  return trimmed;
+  return withScheme;
 }
 
 class TrackMateClient {
@@ -214,10 +229,10 @@ class TrackMateClient {
         _http = httpClient ?? http.Client(),
         _ownsHttp = httpClient == null;
 
-  /// e.g. http://192.168.1.230:8090
+  /// e.g. http://trackmate:8090 (Tailscale MagicDNS)
   final String baseUrl;
 
-  /// Bearer token for POST endpoints. Empty = bridge auth disabled.
+  /// Bearer token for POST endpoints (bridge fails closed with 403 when unconfigured).
   /// Stored via flutter_secure_storage; never logged.
   final String token;
 
@@ -340,6 +355,29 @@ class TrackMateClient {
         isUnauthorized: true,
       );
     }
+    if (resp.statusCode == 403) {
+      throw TrackMateApiException(
+        _extractError(resp, path),
+        statusCode: 403,
+        isForbidden: true,
+      );
+    }
+    if (resp.statusCode == 409) {
+      var canUnplug = false;
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          canUnplug = decoded['can_confirm_unplugged'] == true;
+        }
+      } catch (_) {
+        // ignore
+      }
+      throw TrackMateApiException(
+        _extractError(resp, path),
+        statusCode: 409,
+        canConfirmUnplugged: canUnplug,
+      );
+    }
     if (resp.statusCode >= 400) {
       throw TrackMateApiException(
         _extractError(resp, path),
@@ -357,12 +395,15 @@ class TrackMateClient {
     return 'OK';
   }
 
-  Future<String> goToRoom(String roomId) =>
-      _post('/api/go/${Uri.encodeComponent(roomId)}');
+  Future<String> goToRoom(String roomId, {bool unpluggedConfirmed = false}) =>
+      _post('/api/go/${Uri.encodeComponent(roomId)}'
+          '${unpluggedConfirmed ? '?unplugged=true' : ''}');
+  Future<String> confirmUnplugged() => _post('/api/unplug');
   Future<String> setPoseRoom(String roomId) =>
       _post('/api/pose/${Uri.encodeComponent(roomId)}');
   Future<String> stop() => _post('/api/stop');
   Future<String> localize() => _post('/api/localize');
-  Future<String> explore(bool start) =>
-      _post('/api/explore/${start ? 'start' : 'stop'}');
+  Future<String> explore(bool start, {bool unpluggedConfirmed = false}) =>
+      _post('/api/explore/${start ? 'start' : 'stop'}'
+          '${start && unpluggedConfirmed ? '?unplugged=true' : ''}');
 }

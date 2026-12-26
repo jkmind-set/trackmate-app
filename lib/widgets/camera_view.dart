@@ -8,7 +8,6 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -210,7 +209,8 @@ class _CameraViewState extends ConsumerState<CameraView>
       }
       _stopStream();
       setState(() {
-        _error = 'Cannot reach camera stream (:8080) — try Snapshot';
+        _error =
+            'Cannot reach camera (:8080) — use TrackMate Tailscale address in Settings or try Snapshot';
       });
     }
   }
@@ -247,7 +247,8 @@ class _CameraViewState extends ConsumerState<CameraView>
       if (!mounted) return;
       setState(() {
         _snapshotLoading = false;
-        _error = 'Snapshot unreachable — check TrackMate Wi-Fi';
+        _error =
+            'Snapshot unreachable — use TrackMate Tailscale address in Settings';
       });
     } finally {
       snapClient.close();

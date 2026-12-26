@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,28 +82,54 @@ void main() {
       expect(p.py, closeTo(84.4, 0.05));
     });
 
-    test('normalizeBaseUrl adds http scheme and strips trailing slashes', () {
-      expect(normalizeBaseUrl('192.168.1.230:8090/'), 'http://192.168.1.230:8090');
-      expect(normalizeBaseUrl('http://192.168.1.230:8090///'), 'http://192.168.1.230:8090');
+    test('normalizeBaseUrl adds http scheme, strips trailing slashes, and rejects invalid hosts', () {
+      expect(normalizeBaseUrl('trackmate:8090/'), 'http://trackmate:8090');
+      expect(normalizeBaseUrl('http://trackmate:8090///'), 'http://trackmate:8090');
       expect(normalizeBaseUrl('https://tm.tailnet.ts.net/'), 'https://tm.tailnet.ts.net');
       expect(normalizeBaseUrl('   '), '');
+      expect(normalizeBaseUrl('http://'), '');
+      expect(normalizeBaseUrl('bad host:8090'), '');
     });
 
-    test('POST attaches Bearer token and surfaces clear 401 message', () async {
+    test('POST attaches Bearer token and handles 401, 403, and 409 float_rail unplug', () async {
       String? seenAuth;
       String? seenPath;
 
       final mock = MockClient((req) async {
         seenAuth = req.headers['Authorization'];
         seenPath = req.url.path;
+        if (seenAuth == 'Bearer guest-tok' && seenPath == '/api/go/kitchen') {
+          return http.Response(
+            jsonEncode({'ok': false, 'error': 'Forbidden: master token required'}),
+            403,
+          );
+        }
         if (seenAuth != 'Bearer secret-123') {
           return http.Response(jsonEncode({'ok': false, 'error': 'Unauthorized'}), 401);
+        }
+        if (seenPath == '/api/go/hall') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': 'Charging lock (float_rail 8.28V)',
+              'blocked_reason': 'charging',
+              'charging_source': 'float_rail',
+              'can_confirm_unplugged': true,
+            }),
+            409,
+          );
+        }
+        if (seenPath == '/api/unplug') {
+          return http.Response(
+            jsonEncode({'ok': true, 'message': 'Unplug confirmed for 10 min'}),
+            200,
+          );
         }
         return http.Response(jsonEncode({'ok': true, 'message': 'E-STOP triggered'}), 200);
       });
 
       final authed = TrackMateClient(
-        baseUrl: 'http://192.168.1.230:8090',
+        baseUrl: 'http://trackmate:8090',
         token: 'secret-123',
         httpClient: mock,
       );
@@ -115,8 +140,35 @@ void main() {
       expect(await authed.setPoseRoom('study'), 'E-STOP triggered');
       expect(seenPath, '/api/pose/study');
 
+      expect(await authed.confirmUnplugged(), 'Unplug confirmed for 10 min');
+      expect(seenPath, '/api/unplug');
+
+      expect(
+        () => authed.goToRoom('hall'),
+        throwsA(
+          isA<TrackMateApiException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having((e) => e.canConfirmUnplugged, 'canConfirmUnplugged', isTrue),
+        ),
+      );
+
+      final guest = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'guest-tok',
+        httpClient: mock,
+      );
+      expect(
+        () => guest.goToRoom('kitchen'),
+        throwsA(
+          isA<TrackMateApiException>()
+              .having((e) => e.statusCode, 'statusCode', 403)
+              .having((e) => e.isForbidden, 'isForbidden', isTrue)
+              .having((e) => e.needsSettings, 'needsSettings', isTrue),
+        ),
+      );
+
       final unauthed = TrackMateClient(
-        baseUrl: 'http://192.168.1.230:8090',
+        baseUrl: 'http://trackmate:8090',
         token: 'wrong',
         httpClient: mock,
       );
@@ -125,6 +177,7 @@ void main() {
         throwsA(
           isA<TrackMateApiException>()
               .having((e) => e.isUnauthorized, 'isUnauthorized', isTrue)
+              .having((e) => e.needsSettings, 'needsSettings', isTrue)
               .having((e) => e.message, 'message', contains('Settings')),
         ),
       );
@@ -138,7 +191,7 @@ void main() {
         ),
       );
       final client = TrackMateClient(
-        baseUrl: 'http://192.168.1.230:8090',
+        baseUrl: 'http://trackmate:8090',
         httpClient: mock,
       );
       expect(
@@ -152,12 +205,12 @@ void main() {
     });
 
     test('builds camera stream and snapshot URIs with verified boot topic', () {
-      final client = TrackMateClient(baseUrl: 'http://192.168.1.230:8090');
+      final client = TrackMateClient(baseUrl: 'http://trackmate:8090');
       final stream = client.cameraStreamUri();
       final snap = client.cameraSnapshotUri();
 
       expect(stream, isNotNull);
-      expect(stream!.host, '192.168.1.230');
+      expect(stream!.host, 'trackmate');
       expect(stream.port, 8080);
       expect(stream.path, '/stream');
       expect(

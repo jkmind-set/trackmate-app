@@ -3,7 +3,6 @@
 /// and never displayed back in plain text or logged after saving.
 library;
 
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -80,8 +79,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             controller: _urlCtrl,
             decoration: const InputDecoration(
               labelText: 'TrackMate address',
-              hintText: 'http://192.168.1.230:8090',
-              helperText: 'trackmate_api bridge on your home Wi-Fi',
+              hintText: 'http://trackmate:8090',
+              helperText:
+                  'Use TrackMate Tailscale address (e.g. http://trackmate:8090) for :8080 camera + :8090 control',
             ),
             keyboardType: TextInputType.url,
             autocorrect: false,
@@ -93,9 +93,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               labelText: 'API token',
               hintText: (settings?.token.isNotEmpty ?? false)
                   ? '•••••••• (saved — type to replace)'
-                  : 'Paste token from ~/.trackmate_api_token',
+                  : 'Paste master token from ~/.trackmate_api_token',
               helperText:
-                  'Required for Go / STOP / Find Me when auth is enabled on TrackMate',
+                  'Required for Go / STOP / Find Me (bridge fails closed with 403 without a valid master token)',
             ),
             obscureText: true,
             autocorrect: false,
@@ -131,7 +131,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (url.isEmpty) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                      content: Text('Please enter a TrackMate address')),
+                      content: Text(
+                          'Enter a valid TrackMate address (e.g. http://trackmate:8090)')),
                 );
                 return;
               }
