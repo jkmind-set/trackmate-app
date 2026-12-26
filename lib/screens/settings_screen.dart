@@ -9,6 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/trackmate_client.dart';
 import '../state/status_provider.dart';
 
+const _kAppVersion =
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.2.0+2');
+const _kGitSha = String.fromEnvironment('GIT_SHA', defaultValue: 'local');
+
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -170,7 +174,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 24),
           const Text(
-            'TrackMate v${String.fromEnvironment('APP_VERSION', defaultValue: '0.2.0+2')} (${String.fromEnvironment('GIT_SHA', defaultValue: 'local')})',
+            'TrackMate v$_kAppVersion ($_kGitSha)',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
           ),
