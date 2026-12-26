@@ -44,12 +44,38 @@ jobs:
           echo "apk_name=trackmate-v${SAFE_VERSION}-${SHORT_SHA}.apk" >> "$GITHUB_OUTPUT"
           echo "artifact_name=trackmate-app-v${SAFE_VERSION}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
+      - name: Decode release keystore (when configured)
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            KS_PATH="${RUNNER_TEMP}/trackmate-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            echo "keystore_path=${KS_PATH}" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build release APK
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter build apk --release \
             --dart-define=APP_VERSION=${{ steps.meta.outputs.app_version }} \
             --dart-define=GIT_SHA=${{ steps.meta.outputs.short_sha }}
           cp build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/${{ steps.meta.outputs.apk_name }}"
+
+      - name: Verify APK signature
+        if: steps.keystore.outputs.signed == 'true'
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs \
             "build/app/outputs/flutter-apk/${{ steps.meta.outputs.apk_name }}"
 
       - name: Upload APK artifact
