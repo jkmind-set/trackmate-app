@@ -285,8 +285,8 @@ class TrackMateClient {
   final http.Client _http;
   final bool _ownsHttp;
 
-  static const _getTimeout = Duration(milliseconds: 1500);
-  static const _postTimeout = Duration(seconds: 4);
+  static const _getTimeout = Duration(milliseconds: 3000);
+  static const _postTimeout = Duration(seconds: 5);
 
   /// Live boot configuration for TrackMate's Aurora 930 RGB stream via web_video_server.
   static const int defaultCameraPort = 8080;

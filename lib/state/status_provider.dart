@@ -65,7 +65,12 @@ final clientProvider = Provider<TrackMateClient?>((ref) {
 /// Bump this counter after sending a command to trigger an immediate status poll.
 final statusRefreshTickProvider = StateProvider<int>((ref) => 0);
 
-/// Live status stream. Emits [TrackMateStatus.offline] when unreachable.
+/// Number of consecutive failed status polls before flipping the UI to offline.
+/// Prevents a single transient Wi-Fi/Tailscale blip from flashing "Offline".
+const int kOfflineFailureThreshold = 3;
+
+/// Live status stream. Emits [TrackMateStatus.offline] after
+/// [kOfflineFailureThreshold] consecutive unreachable polls.
 final statusProvider = StreamProvider<TrackMateStatus>((ref) async* {
   final client = ref.watch(clientProvider);
   ref.watch(statusRefreshTickProvider);
@@ -77,12 +82,28 @@ final statusProvider = StreamProvider<TrackMateStatus>((ref) async* {
   var disposed = false;
   ref.onDispose(() => disposed = true);
 
+  TrackMateStatus? lastKnown;
+  var consecutiveFailures = 0;
   var online = false;
+
   while (!disposed) {
     final status = await client.fetchStatus();
     if (disposed) break;
-    online = status != null;
-    yield status ?? TrackMateStatus.offline;
+    if (status != null) {
+      lastKnown = status;
+      consecutiveFailures = 0;
+      online = true;
+      yield status;
+    } else {
+      consecutiveFailures++;
+      if (lastKnown != null && consecutiveFailures < kOfflineFailureThreshold) {
+        // Ride out transient 1-2 poll blips without clearing the UI.
+        online = true;
+      } else {
+        online = false;
+        yield TrackMateStatus.offline;
+      }
+    }
     await Future<void>.delayed(
         Duration(milliseconds: online ? 1500 : 5000));
   }
