@@ -239,50 +239,52 @@ class _ShowsViewState extends ConsumerState<ShowsView> {
       padding: const EdgeInsets.all(14),
       children: [
         // Dance & Tune toggles
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF131924),
+        Material(
+          color: const Color(0xFF131924),
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white12),
+            side: const BorderSide(color: Colors.white12),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Dance',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                    _guestDanceDisabled ? 'Master only' : 'Off by default',
-                    style:
-                        const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dance',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      _guestDanceDisabled ? 'Master only' : 'Off by default',
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF94A3B8)),
+                    ),
+                    value: _dance,
+                    onChanged: _guestDanceDisabled
+                        ? null
+                        : (v) => setState(() => _dance = v),
                   ),
-                  value: _dance,
-                  onChanged: _guestDanceDisabled
-                      ? null
-                      : (v) => setState(() => _dance = v),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Tune',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  subtitle: const Text(
-                    'Public-domain',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Tune',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700)),
+                    subtitle: const Text(
+                      'Public-domain',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                    ),
+                    value: _tune,
+                    onChanged: (v) => setState(() => _tune = v),
                   ),
-                  value: _tune,
-                  onChanged: (v) => setState(() => _tune = v),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         if (_guestDanceDisabled) ...[
