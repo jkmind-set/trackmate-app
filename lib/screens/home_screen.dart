@@ -12,6 +12,7 @@ import '../widgets/camera_view.dart';
 import '../widgets/drive_view.dart';
 import '../widgets/face.dart';
 import '../widgets/mini_map.dart';
+import '../widgets/shows_view.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -141,36 +142,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
-      body: _tab == 0
-          ? _faceTab(status, rooms)
-          : _tab == 1
-              ? Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: MiniMap(
-                    onFindMe:
-                        status.online ? () => _guard((c) => c.localize()) : null,
-                    onStop:
-                        status.online ? () => _guard((c) => c.stop()) : null,
-                  ),
-                )
-              : _tab == 2
-                  ? Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: CameraView(
-                        active: _tab == 2 && !_settingsOpen && status.online,
-                        onStop:
-                            status.online ? () => _guard((c) => c.stop()) : null,
-                      ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: DriveView(
-                        active: _tab == 3 && !_settingsOpen && status.online,
-                        onStop:
-                            status.online ? () => _guard((c) => c.stop()) : null,
-                        onOpenSettings: _openSettings,
-                      ),
-                    ),
+      body: Column(
+        children: [
+          if (status.online && status.activeShowName != null)
+            _runningShowBanner(status),
+          Expanded(
+            child: _tab == 0
+                ? _faceTab(status, rooms)
+                : _tab == 1
+                    ? Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: MiniMap(
+                          onFindMe: status.online
+                              ? () => _guard((c) => c.localize())
+                              : null,
+                          onStop: status.online
+                              ? () => _guard((c) => c.stop())
+                              : null,
+                        ),
+                      )
+                    : _tab == 2
+                        ? Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: CameraView(
+                              active:
+                                  _tab == 2 && !_settingsOpen && status.online,
+                              onStop: status.online
+                                  ? () => _guard((c) => c.stop())
+                                  : null,
+                            ),
+                          )
+                        : _tab == 3
+                            ? Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: DriveView(
+                                  active: _tab == 3 &&
+                                      !_settingsOpen &&
+                                      status.online,
+                                  onStop: status.online
+                                      ? () => _guard((c) => c.stop())
+                                      : null,
+                                  onOpenSettings: _openSettings,
+                                ),
+                              )
+                            : ShowsView(
+                                online: status.online,
+                                activeShowName: status.activeShowName,
+                                onOpenSettings: _openSettings,
+                              ),
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -180,6 +202,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           NavigationDestination(icon: Icon(Icons.videocam), label: 'Camera'),
           NavigationDestination(
               icon: Icon(Icons.sports_esports), label: 'Drive'),
+          NavigationDestination(icon: Icon(Icons.auto_awesome), label: 'Shows'),
+        ],
+      ),
+    );
+  }
+
+  Widget _runningShowBanner(TrackMateStatus status) {
+    final label = status.activeShowTitle ?? status.activeShowName ?? 'Show';
+    final mode = status.activeShowDance
+        ? 'Dance'
+        : (status.activeShowTune ? 'Lights + Tune' : 'Lights only');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      color: const Color(0x2E38BDF8),
+      child: Row(
+        children: [
+          const Icon(Icons.auto_awesome, color: Color(0xFF38BDF8), size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Running: $label ($mode)',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: () => _guard((c) => c.stopShow()),
+            icon: const Icon(Icons.stop_circle,
+                color: Color(0xFFF87171), size: 18),
+            label: const Text(
+              'Stop',
+              style: TextStyle(
+                color: Color(0xFFF87171),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
     );

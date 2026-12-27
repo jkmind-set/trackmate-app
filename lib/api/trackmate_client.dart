@@ -167,6 +167,10 @@ class TrackMateStatus {
     this.poseUncertainty,
     this.angularZ = 0,
     this.mapMeta,
+    this.activeShowName,
+    this.activeShowTitle,
+    this.activeShowDance = false,
+    this.activeShowTune = false,
   });
 
   final bool online;
@@ -203,6 +207,10 @@ class TrackMateStatus {
   final double? poseUncertainty;
   final double angularZ;
   final MapMeta? mapMeta;
+  final String? activeShowName;
+  final String? activeShowTitle;
+  final bool activeShowDance;
+  final bool activeShowTune;
 
   static const offline = TrackMateStatus(
     online: false,
@@ -220,6 +228,7 @@ class TrackMateStatus {
     final pose = (j['pose'] as Map<String, dynamic>?) ?? const {};
     final vel = (j['velocity'] as Map<String, dynamic>?) ?? const {};
     final meta = j['map_meta'] as Map<String, dynamic>?;
+    final show = j['active_show'] as Map<String, dynamic>?;
     return TrackMateStatus(
       online: j['online'] as bool? ?? true,
       mood: j['mood'] as String? ?? 'idle',
@@ -245,6 +254,10 @@ class TrackMateStatus {
       poseUncertainty: (pose['uncertainty'] as num?)?.toDouble(),
       angularZ: (vel['angular_z'] as num?)?.toDouble() ?? 0,
       mapMeta: meta == null ? null : MapMeta.fromJson(meta),
+      activeShowName: show?['name'] as String?,
+      activeShowTitle: show?['title'] as String?,
+      activeShowDance: show?['dance'] as bool? ?? false,
+      activeShowTune: show?['tune'] as bool? ?? false,
     );
   }
 }
@@ -478,4 +491,21 @@ class TrackMateClient {
   Future<String> explore(bool start, {bool unpluggedConfirmed = false}) =>
       _post('/api/explore/${start ? 'start' : 'stop'}'
           '${start && unpluggedConfirmed ? '?unplugged=true' : ''}');
+
+  Future<String> startShow({
+    required String name,
+    bool dance = false,
+    bool tune = true,
+    bool unpluggedConfirmed = false,
+  }) =>
+      _post(
+        '/api/show/start${unpluggedConfirmed ? '?unplugged=true' : ''}',
+        body: {
+          'name': name,
+          'dance': dance,
+          'tune': tune,
+        },
+      );
+
+  Future<String> stopShow() => _post('/api/show/stop');
 }
