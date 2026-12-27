@@ -38,8 +38,8 @@ DriveVelocity mapJoystickToVelocity(
   double normX,
   double normY, {
   required bool slowMode,
-  double maxLinearNormal = 0.15,
-  double maxAngularNormal = 0.40,
+  double maxLinearNormal = 0.30,
+  double maxAngularNormal = 0.80,
   double deadzone = 0.08,
 }) {
   final mag = math.sqrt(normX * normX + normY * normY);

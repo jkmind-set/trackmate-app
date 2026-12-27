@@ -225,8 +225,8 @@ class _DriveViewState extends ConsumerState<DriveView>
     }
 
     final slow = _speedMode == DriveSpeedMode.slow;
-    final maxLin = slow ? 0.075 : 0.15;
-    final maxAng = slow ? 0.20 : 0.40;
+    final maxLin = slow ? 0.15 : 0.30;
+    final maxAng = slow ? 0.40 : 0.80;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

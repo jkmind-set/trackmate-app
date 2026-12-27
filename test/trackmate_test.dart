@@ -394,18 +394,18 @@ void main() {
       expect(dead.linear, 0.0);
       expect(dead.angular, 0.0);
 
-      // Slow (50% default): full UP -> +0.075 m/s
+      // Slow (50% default): full UP -> +0.15 m/s, full LEFT -> +0.40 rad/s
       final slowFwd = mapJoystickToVelocity(0.0, -1.0, slowMode: true);
-      expect(slowFwd.linear, closeTo(0.075, 1e-4));
+      expect(slowFwd.linear, closeTo(0.15, 1e-4));
       expect(slowFwd.angular, 0.0);
 
-      // Normal (100%): full UP -> +0.15 m/s, full RIGHT -> -0.40 rad/s
+      // Normal (100%): full UP -> +0.30 m/s, full RIGHT -> -0.80 rad/s
       final normFwd = mapJoystickToVelocity(0.0, -2.0, slowMode: false);
-      expect(normFwd.linear, closeTo(0.15, 1e-4));
+      expect(normFwd.linear, closeTo(0.30, 1e-4));
       final normRight = mapJoystickToVelocity(1.5, 0.0, slowMode: false);
-      expect(normRight.angular, closeTo(-0.40, 1e-4));
+      expect(normRight.angular, closeTo(-0.80, 1e-4));
       final normLeft = mapJoystickToVelocity(-1.0, 0.0, slowMode: true);
-      expect(normLeft.angular, closeTo(0.20, 1e-4));
+      expect(normLeft.angular, closeTo(0.40, 1e-4));
     });
 
     testWidgets('DriveView defaults to Slow, streams /api/drive on drag, and stops on release',
