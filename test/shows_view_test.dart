@@ -13,6 +13,10 @@ import 'package:trackmate_app/widgets/shows_view.dart';
 void main() {
   testWidgets('ShowsView defaults Dance OFF, Tune ON, and starts/stops shows',
       (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final requests = <({String path, Map<String, dynamic>? body})>[];
     final mockClient = MockClient((req) async {
       Map<String, dynamic>? body;
@@ -21,7 +25,7 @@ void main() {
       }
       requests.add((path: req.url.path, body: body));
       return http.Response(
-        jsonEncode({'ok': true, 'message': 'Started Christmas'}),
+        jsonEncode({'ok': true, 'message': 'Started Birthday'}),
         200,
       );
     });
@@ -44,7 +48,8 @@ void main() {
     );
 
     // Defaults: Dance OFF, Tune ON
-    final switches = tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).toList();
+    final switches =
+        tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).toList();
     expect(switches.length, 2);
     expect(switches[0].value, isFalse); // Dance
     expect(switches[1].value, isTrue); // Tune
@@ -59,12 +64,14 @@ void main() {
     expect(requests[0].body?['dance'], isFalse);
     expect(requests[0].body?['tune'], isTrue);
 
+    // Dismiss snackbar so STOP SHOW button at bottom is unobstructed
+    ScaffoldMessenger.of(tester.element(find.byType(ShowsView)))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
+
     // Tap STOP SHOW -> POST /api/show/stop
-    await tester.dragUntilVisible(
-      find.text('STOP SHOW'),
-      find.byType(ListView),
-      const Offset(0, -200),
-    );
+    await tester.ensureVisible(find.text('STOP SHOW'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('STOP SHOW'));
     await tester.pumpAndSettle();
     expect(requests.last.path, '/api/show/stop');
@@ -72,6 +79,10 @@ void main() {
 
   testWidgets('Guest 403 on dance disables Dance toggle with explanation',
       (tester) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final mockClient = MockClient((req) async {
       return http.Response(
         jsonEncode({
@@ -100,7 +111,7 @@ void main() {
     );
 
     // Toggle Dance ON and tap Christmas
-    await tester.tap(find.text('Dance'));
+    await tester.tap(find.byType(Switch).first);
     await tester.pump();
     await tester.tap(find.text('Christmas'));
     await tester.pumpAndSettle();
