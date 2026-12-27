@@ -11,6 +11,7 @@ import 'package:trackmate_app/api/trackmate_client.dart';
 import 'package:trackmate_app/screens/home_screen.dart';
 import 'package:trackmate_app/state/status_provider.dart';
 import 'package:trackmate_app/widgets/camera_view.dart';
+import 'package:trackmate_app/widgets/drive_view.dart';
 import 'package:trackmate_app/widgets/face.dart';
 import 'package:trackmate_app/widgets/mjpeg_parser.dart';
 
@@ -385,6 +386,131 @@ void main() {
       expect(find.text('OFFLINE'), findsOneWidget);
       expect(find.text('Live'), findsOneWidget);
       expect(find.text('Snap'), findsOneWidget);
+    });
+
+    test('mapJoystickToVelocity scales Slow (50%) vs Normal and maps ROS signs', () {
+      // Deadzone
+      final dead = mapJoystickToVelocity(0.03, -0.04, slowMode: true);
+      expect(dead.linear, 0.0);
+      expect(dead.angular, 0.0);
+
+      // Slow (50% default): full UP -> +0.075 m/s
+      final slowFwd = mapJoystickToVelocity(0.0, -1.0, slowMode: true);
+      expect(slowFwd.linear, closeTo(0.075, 1e-4));
+      expect(slowFwd.angular, 0.0);
+
+      // Normal (100%): full UP -> +0.15 m/s, full RIGHT -> -0.40 rad/s
+      final normFwd = mapJoystickToVelocity(0.0, -2.0, slowMode: false);
+      expect(normFwd.linear, closeTo(0.15, 1e-4));
+      final normRight = mapJoystickToVelocity(1.5, 0.0, slowMode: false);
+      expect(normRight.angular, closeTo(-0.40, 1e-4));
+      final normLeft = mapJoystickToVelocity(-1.0, 0.0, slowMode: true);
+      expect(normLeft.angular, closeTo(0.20, 1e-4));
+    });
+
+    testWidgets('DriveView defaults to Slow, streams /api/drive on drag, and stops on release',
+        (tester) async {
+      final calls = <String>[];
+      final mock = MockClient((req) async {
+        calls.add('${req.method} ${req.url.path}');
+        return http.Response(jsonEncode({'ok': true, 'linear': 0.05, 'angular': 0.0}), 200);
+      });
+      final client = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClient: mock,
+      );
+      const onlineStatus = TrackMateStatus(
+        online: true,
+        mood: 'idle',
+        statusText: 'In Study',
+        moving: false,
+        localizing: false,
+        navState: 'idle',
+        charging: false,
+        lowBattery: false,
+        batteryStale: false,
+        batteryPct: 75,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(client),
+            statusProvider.overrideWith((ref) => Stream.value(onlineStatus)),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: DriveView(active: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Slow (50%)'), findsOneWidget);
+      expect(find.byKey(const Key('drive_stop_button')), findsOneWidget);
+
+      final joy = find.byKey(const Key('drive_joystick'));
+      final gesture = await tester.startGesture(tester.getCenter(joy));
+      await gesture.moveBy(const Offset(0, -60));
+      await tester.pump(const Duration(milliseconds: 120));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(calls, contains('POST /api/drive'));
+      expect(calls.last, 'POST /api/drive/stop');
+    });
+
+    testWidgets('DriveView disables joystick with explanation on 403 guest token',
+        (tester) async {
+      final mock = MockClient((req) async {
+        return http.Response(
+          jsonEncode({'ok': false, 'error': 'Forbidden: master token required'}),
+          403,
+        );
+      });
+      final client = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'guest-tok',
+        httpClient: mock,
+      );
+      const onlineStatus = TrackMateStatus(
+        online: true,
+        mood: 'idle',
+        statusText: 'In Study',
+        moving: false,
+        localizing: false,
+        navState: 'idle',
+        charging: false,
+        lowBattery: false,
+        batteryStale: false,
+        batteryPct: 75,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(client),
+            statusProvider.overrideWith((ref) => Stream.value(onlineStatus)),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: DriveView(active: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final joy = find.byKey(const Key('drive_joystick'));
+      final gesture = await tester.startGesture(tester.getCenter(joy));
+      await gesture.moveBy(const Offset(0, -50));
+      await tester.pumpAndSettle();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('master token'), findsOneWidget);
     });
   });
 }

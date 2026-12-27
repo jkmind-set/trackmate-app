@@ -6,6 +6,8 @@
 ///   `GET  /api/rooms`       -> named rooms + map metadata
 ///   `GET  /api/map.png`     -> rendered house map
 ///   `POST /api/go/<room>`   -> Nav2 goal to a named room   (Bearer token)
+///   `POST /api/drive`       -> manual joystick velocity    (Master token)
+///   `POST /api/drive/stop`  -> instant manual drive stop   (Master token)
 ///   `POST /api/unplug`      -> confirm float-rail unplugged (Bearer token)
 ///   `POST /api/stop`        -> E-STOP                      (Bearer token)
 ///   `POST /api/localize`    -> "Find Me" scan-match        (Bearer token)
@@ -13,8 +15,48 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
+
+class DriveVelocity {
+  const DriveVelocity(this.linear, this.angular);
+
+  final double linear;
+  final double angular;
+
+  static const zero = DriveVelocity(0.0, 0.0);
+}
+
+/// Maps normalized screen joystick deflection (`normX`, `normY` in `[-1, 1]`)
+/// to ROS REP-103 velocities:
+///   - drag UP (`normY < 0`)    -> `+linear` (forward)
+///   - drag RIGHT (`normX > 0`) -> `-angular` (clockwise right turn)
+///   - drag LEFT (`normX < 0`)  -> `+angular` (counter-clockwise left turn)
+/// Clamps to unit circle, applies deadzone, and scales by Slow (50%) or Normal (100%) caps.
+DriveVelocity mapJoystickToVelocity(
+  double normX,
+  double normY, {
+  required bool slowMode,
+  double maxLinearNormal = 0.15,
+  double maxAngularNormal = 0.40,
+  double deadzone = 0.08,
+}) {
+  final mag = math.sqrt(normX * normX + normY * normY);
+  if (mag < deadzone || !mag.isFinite) {
+    return DriveVelocity.zero;
+  }
+  final scale = mag > 1.0 ? (1.0 / mag) : 1.0;
+  final cx = normX * scale;
+  final cy = normY * scale;
+  final capFactor = slowMode ? 0.5 : 1.0;
+  final lin = (-cy) * maxLinearNormal * capFactor;
+  final ang = (-cx) * maxAngularNormal * capFactor;
+  return DriveVelocity(
+    double.parse(lin.toStringAsFixed(4)),
+    double.parse(ang.toStringAsFixed(4)),
+  );
+}
 
 class TrackMateApiException implements Exception {
   const TrackMateApiException(
@@ -23,6 +65,8 @@ class TrackMateApiException implements Exception {
     this.isUnauthorized = false,
     this.isForbidden = false,
     this.canConfirmUnplugged = false,
+    this.obstacleHalted = false,
+    this.blockedReason,
   });
 
   final String message;
@@ -30,6 +74,8 @@ class TrackMateApiException implements Exception {
   final bool isUnauthorized;
   final bool isForbidden;
   final bool canConfirmUnplugged;
+  final bool obstacleHalted;
+  final String? blockedReason;
 
   bool get needsSettings => isUnauthorized || isForbidden;
 
@@ -344,9 +390,17 @@ class TrackMateClient {
     return '$fallbackPath: HTTP ${resp.statusCode}';
   }
 
-  Future<String> _post(String path) async {
+  Future<String> _post(String path, {Map<String, dynamic>? body}) async {
+    final headers = <String, String>{
+      ..._authHeaders,
+      if (body != null) 'Content-Type': 'application/json',
+    };
     final resp = await _http
-        .post(_uri(path), headers: _authHeaders)
+        .post(
+          _uri(path),
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        )
         .timeout(_postTimeout);
     if (resp.statusCode == 401) {
       throw const TrackMateApiException(
@@ -364,10 +418,16 @@ class TrackMateClient {
     }
     if (resp.statusCode == 409) {
       var canUnplug = false;
+      var obstacleHalted = false;
+      String? blockedReason;
       try {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map<String, dynamic>) {
           canUnplug = decoded['can_confirm_unplugged'] == true;
+          obstacleHalted = decoded['obstacle_halted'] == true;
+          if (decoded['blocked_reason'] is String) {
+            blockedReason = decoded['blocked_reason'] as String;
+          }
         }
       } catch (_) {
         // ignore
@@ -376,6 +436,8 @@ class TrackMateClient {
         _extractError(resp, path),
         statusCode: 409,
         canConfirmUnplugged: canUnplug,
+        obstacleHalted: obstacleHalted,
+        blockedReason: blockedReason,
       );
     }
     if (resp.statusCode >= 400) {
@@ -398,6 +460,16 @@ class TrackMateClient {
   Future<String> goToRoom(String roomId, {bool unpluggedConfirmed = false}) =>
       _post('/api/go/${Uri.encodeComponent(roomId)}'
           '${unpluggedConfirmed ? '?unplugged=true' : ''}');
+  Future<String> drive({
+    required double linear,
+    required double angular,
+    bool unpluggedConfirmed = false,
+  }) =>
+      _post(
+        '/api/drive${unpluggedConfirmed ? '?unplugged=true' : ''}',
+        body: {'linear': linear, 'angular': angular},
+      );
+  Future<String> driveStop() => _post('/api/drive/stop');
   Future<String> confirmUnplugged() => _post('/api/unplug');
   Future<String> setPoseRoom(String roomId) =>
       _post('/api/pose/${Uri.encodeComponent(roomId)}');

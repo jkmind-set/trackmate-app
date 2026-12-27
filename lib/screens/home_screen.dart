@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/trackmate_client.dart';
 import '../state/status_provider.dart';
 import '../widgets/camera_view.dart';
+import '../widgets/drive_view.dart';
 import '../widgets/face.dart';
 import '../widgets/mini_map.dart';
 import 'settings_screen.dart';
@@ -152,14 +153,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         status.online ? () => _guard((c) => c.stop()) : null,
                   ),
                 )
-              : Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: CameraView(
-                    active: _tab == 2 && !_settingsOpen && status.online,
-                    onStop:
-                        status.online ? () => _guard((c) => c.stop()) : null,
-                  ),
-                ),
+              : _tab == 2
+                  ? Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: CameraView(
+                        active: _tab == 2 && !_settingsOpen && status.online,
+                        onStop:
+                            status.online ? () => _guard((c) => c.stop()) : null,
+                      ),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: DriveView(
+                        active: _tab == 3 && !_settingsOpen && status.online,
+                        onStop:
+                            status.online ? () => _guard((c) => c.stop()) : null,
+                        onOpenSettings: _openSettings,
+                      ),
+                    ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -167,6 +178,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           NavigationDestination(icon: Icon(Icons.face), label: 'Face'),
           NavigationDestination(icon: Icon(Icons.map), label: 'Map'),
           NavigationDestination(icon: Icon(Icons.videocam), label: 'Camera'),
+          NavigationDestination(
+              icon: Icon(Icons.sports_esports), label: 'Drive'),
         ],
       ),
     );
