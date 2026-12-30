@@ -22,9 +22,30 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   int _tab = 0;
   bool _settingsOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Camera and drive lifecycle stay solely inside CameraView and DriveView.
+    if (state == AppLifecycleState.resumed) {
+      handleAppResumedReconnect(ref);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   Future<void> _openSettings() async {
     setState(() => _settingsOpen = true);
@@ -211,8 +232,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _runningShowBanner(TrackMateStatus status) {
     final label = status.activeShowTitle ?? status.activeShowName ?? 'Show';
     final mode = status.activeShowDance
-        ? 'Dance'
-        : (status.activeShowTune ? 'Lights + Tune' : 'Lights only');
+        ? (status.activeShowTune && status.activeShowQuietOverride
+            ? 'Dance + Tune · quiet override'
+            : 'Dance')
+        : (status.activeShowTune
+            ? (status.activeShowQuietOverride
+                ? 'Lights + Tune · quiet override'
+                : 'Lights + Tune')
+            : 'Lights only');
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

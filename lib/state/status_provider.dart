@@ -69,43 +69,141 @@ final statusRefreshTickProvider = StateProvider<int>((ref) => 0);
 /// Prevents a single transient Wi-Fi/Tailscale blip from flashing "Offline".
 const int kOfflineFailureThreshold = 3;
 
+/// Computes the next status poll delay using short foreground exponential backoff
+/// on failures (500 ms -> 1 s -> 2 s -> 4 s -> 5 s cap) and 1.5 s while healthy.
+Duration computePollDelay({
+  required int consecutiveFailures,
+  Duration onlineInterval = const Duration(milliseconds: 1500),
+  Duration initialBackoff = const Duration(milliseconds: 500),
+  Duration maxBackoff = const Duration(milliseconds: 5000),
+}) {
+  if (consecutiveFailures <= 0) {
+    return onlineInterval;
+  }
+  final shift = consecutiveFailures - 1 > 6 ? 6 : consecutiveFailures - 1;
+  final ms = initialBackoff.inMilliseconds * (1 << shift);
+  final cappedMs = ms > maxBackoff.inMilliseconds ? maxBackoff.inMilliseconds : ms;
+  return Duration(milliseconds: cappedMs);
+}
+
+/// Controller allowing command refreshes and app lifecycle resume events to
+/// reset failure backoff, cancel any active sleep timer, and trigger an
+/// immediate status poll without tearing down the stream provider.
+class StatusPollControl {
+  int consecutiveFailures = 0;
+  Completer<void>? _sleepCompleter;
+  bool _resetOnWake = false;
+  bool _disposed = false;
+
+  void triggerImmediatePoll({bool resetFailures = false}) {
+    if (_disposed) return;
+    if (resetFailures) {
+      consecutiveFailures = 0;
+      _resetOnWake = true;
+    }
+    final pending = _sleepCompleter;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+  }
+
+  bool consumeResetFlag() {
+    final val = _resetOnWake;
+    _resetOnWake = false;
+    return val;
+  }
+
+  Future<void> waitCancellable(Duration delay) async {
+    if (_disposed) return;
+    final completer = Completer<void>();
+    _sleepCompleter = completer;
+    final timer = Timer(delay, () {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    try {
+      await completer.future;
+    } finally {
+      timer.cancel();
+      if (identical(_sleepCompleter, completer)) {
+        _sleepCompleter = null;
+      }
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    final pending = _sleepCompleter;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+    _sleepCompleter = null;
+  }
+}
+
+final statusPollControlProvider = Provider<StatusPollControl>((ref) {
+  final control = StatusPollControl();
+  ref.onDispose(control.dispose);
+  return control;
+});
+
+/// Resets the HTTP client, clears offline failure/backoff state, and wakes the
+/// status poller immediately when the app returns to the foreground.
+void handleAppResumedReconnect(WidgetRef ref) {
+  ref.read(clientProvider)?.resetHttpClient();
+  ref.read(statusPollControlProvider).triggerImmediatePoll(resetFailures: true);
+}
+
 /// Live status stream. Emits [TrackMateStatus.offline] after
 /// [kOfflineFailureThreshold] consecutive unreachable polls.
 final statusProvider = StreamProvider<TrackMateStatus>((ref) async* {
   final client = ref.watch(clientProvider);
-  ref.watch(statusRefreshTickProvider);
+  final control = ref.watch(statusPollControlProvider);
+  ref.listen<int>(statusRefreshTickProvider, (prev, next) {
+    control.triggerImmediatePoll();
+  });
   if (client == null) {
     yield TrackMateStatus.offline;
     return;
   }
 
   var disposed = false;
-  ref.onDispose(() => disposed = true);
+  ref.onDispose(() {
+    disposed = true;
+    control.triggerImmediatePoll();
+  });
 
-  TrackMateStatus? lastKnown;
-  var consecutiveFailures = 0;
-  var online = false;
+  var wasOnline = false;
+  control.consecutiveFailures = 0;
 
   while (!disposed) {
+    // Clear any stale reset flag queued before this poll starts.
+    control.consumeResetFlag();
     final status = await client.fetchStatus();
     if (disposed) break;
+    if (status == null && control.consumeResetFlag()) {
+      // An in-flight pre-resume request failed as the client was reset; retry
+      // immediately on the fresh HTTP client without counting a failure.
+      continue;
+    }
     if (status != null) {
-      lastKnown = status;
-      consecutiveFailures = 0;
-      online = true;
+      control.consecutiveFailures = 0;
+      wasOnline = true;
       yield status;
     } else {
-      consecutiveFailures++;
-      if (lastKnown != null && consecutiveFailures < kOfflineFailureThreshold) {
-        // Ride out transient 1-2 poll blips without clearing the UI.
-        online = true;
+      control.consecutiveFailures++;
+      if (wasOnline && control.consecutiveFailures < kOfflineFailureThreshold) {
+        // Ride out transient 1-2 poll blips without flashing "Offline".
       } else {
-        online = false;
+        wasOnline = false;
         yield TrackMateStatus.offline;
       }
     }
-    await Future<void>.delayed(
-        Duration(milliseconds: online ? 1500 : 5000));
+    if (disposed) break;
+    await control.waitCancellable(
+      computePollDelay(consecutiveFailures: control.consecutiveFailures),
+    );
   }
 });
 

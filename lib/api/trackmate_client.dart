@@ -171,6 +171,7 @@ class TrackMateStatus {
     this.activeShowTitle,
     this.activeShowDance = false,
     this.activeShowTune = false,
+    this.activeShowQuietOverride = false,
   });
 
   final bool online;
@@ -211,6 +212,7 @@ class TrackMateStatus {
   final String? activeShowTitle;
   final bool activeShowDance;
   final bool activeShowTune;
+  final bool activeShowQuietOverride;
 
   static const offline = TrackMateStatus(
     online: false,
@@ -258,6 +260,8 @@ class TrackMateStatus {
       activeShowTitle: show?['title'] as String?,
       activeShowDance: show?['dance'] as bool? ?? false,
       activeShowTune: show?['tune'] as bool? ?? false,
+      activeShowQuietOverride:
+          show?['quiet_hours_overridden'] as bool? ?? false,
     );
   }
 }
@@ -284,9 +288,12 @@ class TrackMateClient {
     required String baseUrl,
     this.token = '',
     http.Client? httpClient,
+    http.Client Function()? httpClientFactory,
   })  : baseUrl = normalizeBaseUrl(baseUrl),
-        _http = httpClient ?? http.Client(),
-        _ownsHttp = httpClient == null;
+        _httpClientFactory = httpClientFactory,
+        _http = httpClient ??
+            (httpClientFactory != null ? httpClientFactory() : http.Client()),
+        _ownsHttp = httpClient == null || httpClientFactory != null;
 
   /// e.g. http://trackmate:8090 (Tailscale MagicDNS)
   final String baseUrl;
@@ -295,8 +302,12 @@ class TrackMateClient {
   /// Stored via flutter_secure_storage; never logged.
   final String token;
 
-  final http.Client _http;
+  final http.Client Function()? _httpClientFactory;
+  http.Client _http;
   final bool _ownsHttp;
+  int _httpResetCount = 0;
+
+  int get httpResetCount => _httpResetCount;
 
   static const _getTimeout = Duration(milliseconds: 3000);
   static const _postTimeout = Duration(seconds: 5);
@@ -305,6 +316,27 @@ class TrackMateClient {
   static const int defaultCameraPort = 8080;
   static const String defaultCameraTopic =
       '/ascamera/camera_publisher/rgb0/image';
+
+  /// Recreate the underlying HTTP client on app resume so stale keep-alive
+  /// sockets from before backgrounding cannot stall immediate reconnect polls.
+  void resetHttpClient() {
+    final factory = _httpClientFactory;
+    if (factory != null) {
+      final old = _http;
+      _http = factory();
+      _httpResetCount++;
+      old.close();
+      return;
+    }
+    if (_ownsHttp) {
+      final old = _http;
+      _http = http.Client();
+      _httpResetCount++;
+      old.close();
+      return;
+    }
+    _httpResetCount++;
+  }
 
   void close() {
     if (_ownsHttp) _http.close();
@@ -496,6 +528,7 @@ class TrackMateClient {
     required String name,
     bool dance = false,
     bool tune = true,
+    bool quietOverride = false,
     bool unpluggedConfirmed = false,
   }) =>
       _post(
@@ -504,6 +537,8 @@ class TrackMateClient {
           'name': name,
           'dance': dance,
           'tune': tune,
+          'quiet_override': quietOverride,
+          'source': 'app',
         },
       );
 

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:trackmate_app/api/trackmate_client.dart';
+import 'package:trackmate_app/screens/home_screen.dart';
 import 'package:trackmate_app/state/status_provider.dart';
 import 'package:trackmate_app/widgets/shows_view.dart';
 
@@ -63,6 +64,24 @@ void main() {
     expect(requests[0].body?['name'], 'birthday');
     expect(requests[0].body?['dance'], isFalse);
     expect(requests[0].body?['tune'], isTrue);
+    expect(requests[0].body?['quiet_override'], isTrue);
+    expect(requests[0].body?['source'], 'app');
+
+    // Dismiss snackbar, toggle Tune OFF, tap Christmas -> quiet_override=false
+    ScaffoldMessenger.of(tester.element(find.byType(ShowsView)))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch).last);
+    await tester.pump();
+    await tester.tap(find.text('Christmas'));
+    await tester.pumpAndSettle();
+
+    expect(requests.length, 2);
+    expect(requests[1].path, '/api/show/start');
+    expect(requests[1].body?['name'], 'christmas');
+    expect(requests[1].body?['tune'], isFalse);
+    expect(requests[1].body?['quiet_override'], isFalse);
+    expect(requests[1].body?['source'], 'app');
 
     // Dismiss snackbar so STOP SHOW button at bottom is unobstructed
     ScaffoldMessenger.of(tester.element(find.byType(ShowsView)))
@@ -123,5 +142,44 @@ void main() {
         tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).first;
     expect(danceSwitch.value, isFalse);
     expect(danceSwitch.onChanged, isNull);
+  });
+
+  testWidgets('HomeScreen running-show banner flags quiet-hours override',
+      (tester) async {
+    const status = TrackMateStatus(
+      online: true,
+      mood: 'idle',
+      statusText: 'In Study',
+      moving: false,
+      localizing: false,
+      navState: 'idle',
+      charging: false,
+      lowBattery: false,
+      batteryStale: false,
+      batteryPct: 82,
+      activeShowName: 'christmas',
+      activeShowTitle: 'Christmas',
+      activeShowDance: false,
+      activeShowTune: true,
+      activeShowQuietOverride: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(null),
+          statusProvider.overrideWith((ref) => Stream.value(status)),
+          roomsProvider.overrideWith((ref) async => const <Room>[]),
+        ],
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Running: Christmas (Lights + Tune · quiet override)'),
+      findsOneWidget,
+    );
+    expect(find.text('Stop'), findsOneWidget);
   });
 }

@@ -156,6 +156,7 @@ class _ShowsViewState extends ConsumerState<ShowsView> {
         name: preset.name,
         dance: useDance,
         tune: _tune,
+        quietOverride: _tune,
         unpluggedConfirmed: unpluggedConfirmed,
       );
       ref.read(statusRefreshTickProvider.notifier).state++;
