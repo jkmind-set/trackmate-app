@@ -327,6 +327,180 @@ class WifiSurveyStatus {
   }
 }
 
+class HealthCheckItem {
+  const HealthCheckItem({
+    required this.host,
+    required this.category,
+    required this.id,
+    required this.label,
+    required this.status,
+    required this.value,
+    this.detail = '',
+  });
+
+  final String host;
+  final String category;
+  final String id;
+  final String label;
+  final String status; // ok | warn | fail
+  final String value;
+  final String detail;
+
+  factory HealthCheckItem.fromJson(Map<String, dynamic> j) => HealthCheckItem(
+        host: j['host'] as String? ?? 'pi5',
+        category: j['category'] as String? ?? 'system',
+        id: j['id'] as String? ?? '',
+        label: j['label'] as String? ?? '',
+        status: j['status'] as String? ?? 'ok',
+        value: j['value'] as String? ?? '',
+        detail: j['detail'] as String? ?? '',
+      );
+}
+
+class FloodProbeResult {
+  const FloodProbeResult({
+    required this.status,
+    required this.durationSec,
+    required this.streamBytes,
+    required this.pi5EthRxKb,
+    required this.pi5WlanRxKb,
+    required this.pi5TailscaleRxKb,
+    required this.pi5UdpRcvbufErrors,
+    required this.pi5IpReasmFails,
+    required this.jetsonOnline,
+    required this.jetsonEthTxKb,
+    required this.jetsonWifiTxKb,
+    required this.jetsonTailscaleTxKb,
+    this.anomalies = const [],
+    this.timestamp = 0,
+  });
+
+  final String status; // ok | warn | fail
+  final double durationSec;
+  final int streamBytes;
+  final double pi5EthRxKb;
+  final double pi5WlanRxKb;
+  final double pi5TailscaleRxKb;
+  final int pi5UdpRcvbufErrors;
+  final int pi5IpReasmFails;
+  final bool jetsonOnline;
+  final double jetsonEthTxKb;
+  final double jetsonWifiTxKb;
+  final double jetsonTailscaleTxKb;
+  final List<HealthCheckItem> anomalies;
+  final double timestamp;
+
+  factory FloodProbeResult.fromJson(Map<String, dynamic> j) {
+    final rawAnom = j['anomalies'] as List<dynamic>? ?? const [];
+    return FloodProbeResult(
+      status: j['status'] as String? ?? 'ok',
+      durationSec: (j['duration_sec'] as num?)?.toDouble() ?? 0,
+      streamBytes: (j['stream_bytes'] as num?)?.toInt() ?? 0,
+      pi5EthRxKb: (j['pi5_eth_rx_kb'] as num?)?.toDouble() ?? 0,
+      pi5WlanRxKb: (j['pi5_wlan_rx_kb'] as num?)?.toDouble() ?? 0,
+      pi5TailscaleRxKb: (j['pi5_tailscale_rx_kb'] as num?)?.toDouble() ?? 0,
+      pi5UdpRcvbufErrors: (j['pi5_udp_rcvbuf_errors'] as num?)?.toInt() ?? 0,
+      pi5IpReasmFails: (j['pi5_ip_reasm_fails'] as num?)?.toInt() ?? 0,
+      jetsonOnline: j['jetson_online'] as bool? ?? false,
+      jetsonEthTxKb: (j['jetson_eth_tx_kb'] as num?)?.toDouble() ?? 0,
+      jetsonWifiTxKb: (j['jetson_wifi_tx_kb'] as num?)?.toDouble() ?? 0,
+      jetsonTailscaleTxKb: (j['jetson_tailscale_tx_kb'] as num?)?.toDouble() ?? 0,
+      anomalies: rawAnom
+          .whereType<Map<String, dynamic>>()
+          .map(HealthCheckItem.fromJson)
+          .toList(),
+      timestamp: (j['timestamp'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class HostHealthReport {
+  const HostHealthReport({
+    required this.online,
+    this.summary = const {},
+    this.fastdds = const {},
+    this.checks = const [],
+  });
+
+  final bool online;
+  final Map<String, dynamic> summary;
+  final Map<String, dynamic> fastdds;
+  final List<HealthCheckItem> checks;
+
+  factory HostHealthReport.fromJson(Map<String, dynamic> j) {
+    final rawChecks = j['checks'] as List<dynamic>? ?? const [];
+    return HostHealthReport(
+      online: j['online'] as bool? ?? false,
+      summary: (j['summary'] as Map<String, dynamic>?) ?? const {},
+      fastdds: (j['fastdds'] as Map<String, dynamic>?) ?? const {},
+      checks: rawChecks
+          .whereType<Map<String, dynamic>>()
+          .map(HealthCheckItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class FullHealthReport {
+  const FullHealthReport({
+    required this.overall,
+    required this.okCount,
+    required this.warnCount,
+    required this.failCount,
+    this.anomalies = const [],
+    this.appApiRttMs,
+    this.cameraSnapshotMs,
+    this.jetsonEthRttMs,
+    required this.pi5,
+    required this.jetson,
+    this.lastProbe,
+    this.timestamp = 0,
+  });
+
+  final String overall; // ok | warn | fail
+  final int okCount;
+  final int warnCount;
+  final int failCount;
+  final List<HealthCheckItem> anomalies;
+  final double? appApiRttMs;
+  final double? cameraSnapshotMs;
+  final double? jetsonEthRttMs;
+  final HostHealthReport pi5;
+  final HostHealthReport jetson;
+  final FloodProbeResult? lastProbe;
+  final double timestamp;
+
+  factory FullHealthReport.fromJson(
+    Map<String, dynamic> j, {
+    double? appApiRttMs,
+  }) {
+    final counts = (j['counts'] as Map<String, dynamic>?) ?? const {};
+    final rawAnom = j['anomalies'] as List<dynamic>? ?? const [];
+    final rawProbe = j['last_probe'] as Map<String, dynamic>?;
+    return FullHealthReport(
+      overall: j['overall'] as String? ?? 'ok',
+      okCount: (counts['ok'] as num?)?.toInt() ?? 0,
+      warnCount: (counts['warn'] as num?)?.toInt() ?? 0,
+      failCount: (counts['fail'] as num?)?.toInt() ?? 0,
+      anomalies: rawAnom
+          .whereType<Map<String, dynamic>>()
+          .map(HealthCheckItem.fromJson)
+          .toList(),
+      appApiRttMs: appApiRttMs,
+      cameraSnapshotMs: (j['camera_snapshot_ms'] as num?)?.toDouble(),
+      jetsonEthRttMs: (j['jetson_eth_rtt_ms'] as num?)?.toDouble(),
+      pi5: HostHealthReport.fromJson(
+        (j['pi5'] as Map<String, dynamic>?) ?? const {},
+      ),
+      jetson: HostHealthReport.fromJson(
+        (j['jetson'] as Map<String, dynamic>?) ?? const {},
+      ),
+      lastProbe: rawProbe == null ? null : FloodProbeResult.fromJson(rawProbe),
+      timestamp: (j['timestamp'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
 String normalizeBaseUrl(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return '';
@@ -769,4 +943,69 @@ class TrackMateClient {
       );
 
   Future<String> stopWifiSurvey() => _post('/api/wifi_survey/stop');
+
+  /// Fetches master-only combined Pi 5 + Jetson health report and measures App->Pi RTT.
+  Future<FullHealthReport> fetchFullHealth() async {
+    final sw = Stopwatch()..start();
+    final resp = await _getWithRetry(
+      _uri('/api/health/full'),
+      headers: _authHeaders,
+      timeout: _heavyGetTimeout,
+    );
+    sw.stop();
+    if (resp.statusCode == 401) {
+      throw const TrackMateApiException(
+        'Unauthorized — check the Master API token in Settings',
+        statusCode: 401,
+        isUnauthorized: true,
+      );
+    }
+    if (resp.statusCode == 403) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/health/full'),
+        statusCode: 403,
+        isForbidden: true,
+      );
+    }
+    if (resp.statusCode >= 400) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/health/full'),
+        statusCode: resp.statusCode,
+      );
+    }
+    return FullHealthReport.fromJson(
+      jsonDecode(resp.body) as Map<String, dynamic>,
+      appApiRttMs: sw.elapsedMicroseconds / 1000.0,
+    );
+  }
+
+  /// Runs an on-demand 2-second live camera-stream FastDDS anti-flood probe (Master only).
+  Future<FloodProbeResult> runHealthFloodProbe() async {
+    final resp = await _http
+        .post(_uri('/api/health/probe'), headers: _authHeaders)
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode == 401) {
+      throw const TrackMateApiException(
+        'Unauthorized — check the Master API token in Settings',
+        statusCode: 401,
+        isUnauthorized: true,
+      );
+    }
+    if (resp.statusCode == 403) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/health/probe'),
+        statusCode: 403,
+        isForbidden: true,
+      );
+    }
+    if (resp.statusCode >= 400) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/health/probe'),
+        statusCode: resp.statusCode,
+      );
+    }
+    return FloodProbeResult.fromJson(
+      jsonDecode(resp.body) as Map<String, dynamic>,
+    );
+  }
 }

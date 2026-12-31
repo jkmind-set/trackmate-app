@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/trackmate_client.dart';
+import '../state/health_provider.dart';
 import '../state/status_provider.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/drive_view.dart';
 import '../widgets/face.dart';
 import '../widgets/mini_map.dart';
 import '../widgets/shows_view.dart';
+import 'health_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -51,6 +53,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     setState(() => _settingsOpen = true);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+    );
+    if (mounted) {
+      setState(() => _settingsOpen = false);
+    }
+  }
+
+  Future<void> _openHealth() async {
+    setState(() => _settingsOpen = true);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HealthScreen(onOpenSettings: _openSettings),
+      ),
     );
     if (mounted) {
       setState(() => _settingsOpen = false);
@@ -131,6 +145,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
     final roomsAsync = ref.watch(roomsProvider);
     final rooms = roomsAsync.valueOrNull ?? const <Room>[];
+    final healthOverall =
+        ref.watch(healthProvider.select((h) => h.report?.overall));
 
     return Scaffold(
       backgroundColor: const Color(0xFF090C12),
@@ -157,6 +173,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
         actions: [
           Center(child: _batteryPill(status)),
+          IconButton(
+            key: const Key('health_appbar_button'),
+            tooltip: 'System Health',
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.monitor_heart_outlined),
+                if (healthOverall != null)
+                  Positioned(
+                    right: -1,
+                    top: -1,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: healthOverall == 'fail'
+                            ? const Color(0xFFEF4444)
+                            : healthOverall == 'warn'
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF34D399),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            onPressed: _openHealth,
+          ),
           IconButton(
             icon: const Icon(Icons.settings),
             tooltip: 'Settings',
