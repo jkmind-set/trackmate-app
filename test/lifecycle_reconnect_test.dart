@@ -170,5 +170,139 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
+
+    test('goToRoom retries once on ClientException with identical Idempotency-Key and Connection: close',
+        () async {
+      final seenKeys = <String?>[];
+      final seenConn = <String?>[];
+      var attempt = 0;
+
+      final api = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          seenKeys.add(req.headers['Idempotency-Key']);
+          seenConn.add(req.headers['Connection']);
+          attempt++;
+          if (attempt == 1) {
+            throw http.ClientException(
+                'Connection closed before full header was received');
+          }
+          return http.Response(
+            jsonEncode({'ok': true, 'message': 'Heading to Study'}),
+            202,
+          );
+        }),
+      );
+      addTearDown(api.close);
+
+      final msg = await api.goToRoom('study');
+      expect(msg, 'Heading to Study');
+      expect(attempt, 2);
+      expect(api.httpResetCount, 1);
+      expect(seenKeys[0], isNotNull);
+      expect(seenKeys[0], isNotEmpty);
+      expect(seenKeys[1], seenKeys[0]);
+      expect(seenConn, ['close', 'close']);
+    });
+
+    test('goToRoom never retries on 409 charging, 403 forbidden, or 401 unauthorized',
+        () async {
+      for (final code in [409, 403, 401]) {
+        var calls = 0;
+        final api = TrackMateClient(
+          baseUrl: 'http://trackmate:8090',
+          token: 'tok',
+          httpClientFactory: () => _TrackingMockClient((req) async {
+            calls++;
+            return http.Response(
+              jsonEncode({'ok': false, 'error': 'blocked $code'}),
+              code,
+            );
+          }),
+        );
+        await expectLater(
+          api.goToRoom('study'),
+          throwsA(isA<TrackMateApiException>()
+              .having((e) => e.statusCode, 'statusCode', code)),
+        );
+        expect(calls, 1, reason: 'HTTP $code must not be retried');
+        expect(api.httpResetCount, 0);
+        api.close();
+      }
+    });
+
+    test('stop retries once on ClientException while drive never retries',
+        () async {
+      var stopAttempts = 0;
+      final stopApi = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          expect(req.headers['Connection'], 'close');
+          stopAttempts++;
+          if (stopAttempts == 1) {
+            throw http.ClientException('socket dropped');
+          }
+          return http.Response(
+            jsonEncode({'ok': true, 'message': 'E-STOP triggered'}),
+            200,
+          );
+        }),
+      );
+      expect(await stopApi.stop(), 'E-STOP triggered');
+      expect(stopAttempts, 2);
+      expect(stopApi.httpResetCount, 1);
+      stopApi.close();
+
+      var driveAttempts = 0;
+      final driveApi = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          expect(req.headers['Connection'], 'close');
+          driveAttempts++;
+          throw http.ClientException('socket dropped');
+        }),
+      );
+      await expectLater(
+        driveApi.drive(linear: 0.1, angular: 0.0),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect(driveAttempts, 1);
+      expect(driveApi.httpResetCount, 0);
+      driveApi.close();
+    });
+
+    test('fetchStatus resets HTTP client on ClientException and sends Connection: close',
+        () async {
+      var calls = 0;
+      final seenConn = <String?>[];
+      final api = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          seenConn.add(req.headers['Connection']);
+          calls++;
+          if (calls == 1) {
+            throw http.ClientException('stale socket');
+          }
+          return http.Response(
+            jsonEncode({'online': true, 'mood': 'idle', 'status_text': 'In Study'}),
+            200,
+          );
+        }),
+      );
+      addTearDown(api.close);
+
+      final first = await api.fetchStatus();
+      expect(first, isNull);
+      expect(api.httpResetCount, 1);
+
+      final second = await api.fetchStatus();
+      expect(second, isNotNull);
+      expect(second!.online, isTrue);
+      expect(seenConn, ['close', 'close']);
+    });
   });
 }

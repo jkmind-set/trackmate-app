@@ -14,6 +14,7 @@
 ///   `POST /api/explore/...` -> frontier explorer start/stop (Bearer token)
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -366,11 +367,13 @@ class TrackMateClient {
   http.Client _http;
   final bool _ownsHttp;
   int _httpResetCount = 0;
+  int _idempotencySeq = 0;
 
   int get httpResetCount => _httpResetCount;
 
-  static const _getTimeout = Duration(milliseconds: 3000);
+  static const _getTimeout = Duration(milliseconds: 2500);
   static const _postTimeout = Duration(seconds: 5);
+  static const _baseHeaders = {'Connection': 'close'};
 
   /// Live boot configuration for TrackMate's Aurora 930 RGB stream via web_video_server.
   static const int defaultCameraPort = 8080;
@@ -439,6 +442,7 @@ class TrackMateClient {
   }
 
   Map<String, String> get _authHeaders => {
+        ..._baseHeaders,
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
@@ -446,17 +450,24 @@ class TrackMateClient {
   Future<TrackMateStatus?> fetchStatus() async {
     if (baseUrl.isEmpty) return null;
     try {
-      final resp = await _http.get(_uri('/api/status')).timeout(_getTimeout);
+      final resp = await _http
+          .get(_uri('/api/status'), headers: _baseHeaders)
+          .timeout(_getTimeout);
       if (resp.statusCode != 200) return null;
       return TrackMateStatus.fromJson(
           jsonDecode(resp.body) as Map<String, dynamic>);
     } catch (_) {
+      // Transport failure (ClientException / TimeoutException / broken socket):
+      // drop pooled sockets so the next poll connects cleanly.
+      resetHttpClient();
       return null;
     }
   }
 
   Future<List<Room>> fetchRooms() async {
-    final resp = await _http.get(_uri('/api/rooms')).timeout(_getTimeout);
+    final resp = await _http
+        .get(_uri('/api/rooms'), headers: _baseHeaders)
+        .timeout(_getTimeout);
     if (resp.statusCode != 200) {
       throw TrackMateApiException(
         'Failed to load rooms (HTTP ${resp.statusCode})',
@@ -472,7 +483,7 @@ class TrackMateClient {
 
   Future<List<int>> fetchMapPng() async {
     final resp = await _http
-        .get(_uri('/api/map.png'))
+        .get(_uri('/api/map.png'), headers: _baseHeaders)
         .timeout(const Duration(milliseconds: 2500));
     if (resp.statusCode != 200) {
       throw TrackMateApiException(
@@ -495,18 +506,48 @@ class TrackMateClient {
     return '$fallbackPath: HTTP ${resp.statusCode}';
   }
 
-  Future<String> _post(String path, {Map<String, dynamic>? body}) async {
+  Future<String> _post(
+    String path, {
+    Map<String, dynamic>? body,
+    bool retryOnConnectionDrop = false,
+    String? idempotencyKey,
+    Duration retryDelay = const Duration(milliseconds: 150),
+  }) async {
     final headers = <String, String>{
       ..._authHeaders,
       if (body != null) 'Content-Type': 'application/json',
+      if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+        'Idempotency-Key': idempotencyKey,
     };
-    final resp = await _http
-        .post(
-          _uri(path),
-          headers: headers,
-          body: body == null ? null : jsonEncode(body),
-        )
-        .timeout(_postTimeout);
+    final encodedBody = body == null ? null : jsonEncode(body);
+    final maxAttempts = retryOnConnectionDrop ? 2 : 1;
+    late http.Response resp;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        resp = await _http
+            .post(
+              _uri(path),
+              headers: headers,
+              body: encodedBody,
+            )
+            .timeout(_postTimeout);
+        break;
+      } on http.ClientException {
+        if (attempt + 1 < maxAttempts) {
+          resetHttpClient();
+          await Future<void>.delayed(retryDelay);
+          continue;
+        }
+        rethrow;
+      } on TimeoutException {
+        if (attempt + 1 < maxAttempts) {
+          resetHttpClient();
+          await Future<void>.delayed(retryDelay);
+          continue;
+        }
+        rethrow;
+      }
+    }
     if (resp.statusCode == 401) {
       throw const TrackMateApiException(
         'Unauthorized — check the API token in Settings',
@@ -562,9 +603,16 @@ class TrackMateClient {
     return 'OK';
   }
 
-  Future<String> goToRoom(String roomId, {bool unpluggedConfirmed = false}) =>
-      _post('/api/go/${Uri.encodeComponent(roomId)}'
-          '${unpluggedConfirmed ? '?unplugged=true' : ''}');
+  Future<String> goToRoom(String roomId, {bool unpluggedConfirmed = false}) {
+    final key =
+        'go-$roomId-${DateTime.now().microsecondsSinceEpoch}-${++_idempotencySeq}';
+    return _post(
+      '/api/go/${Uri.encodeComponent(roomId)}'
+      '${unpluggedConfirmed ? '?unplugged=true' : ''}',
+      retryOnConnectionDrop: true,
+      idempotencyKey: key,
+    );
+  }
   Future<String> drive({
     required double linear,
     required double angular,
@@ -574,11 +622,12 @@ class TrackMateClient {
         '/api/drive${unpluggedConfirmed ? '?unplugged=true' : ''}',
         body: {'linear': linear, 'angular': angular},
       );
-  Future<String> driveStop() => _post('/api/drive/stop');
+  Future<String> driveStop() =>
+      _post('/api/drive/stop', retryOnConnectionDrop: true);
   Future<String> confirmUnplugged() => _post('/api/unplug');
   Future<String> setPoseRoom(String roomId) =>
       _post('/api/pose/${Uri.encodeComponent(roomId)}');
-  Future<String> stop() => _post('/api/stop');
+  Future<String> stop() => _post('/api/stop', retryOnConnectionDrop: true);
   Future<String> localize() => _post('/api/localize');
   Future<String> explore(bool start, {bool unpluggedConfirmed = false}) =>
       _post('/api/explore/${start ? 'start' : 'stop'}'
@@ -602,7 +651,8 @@ class TrackMateClient {
         },
       );
 
-  Future<String> stopShow() => _post('/api/show/stop');
+  Future<String> stopShow() =>
+      _post('/api/show/stop', retryOnConnectionDrop: true);
 
   /// Fetches the master-only transparent Wi-Fi heatmap overlay PNG.
   /// Returns null on HTTP 404 (no survey recorded yet); throws [TrackMateApiException]

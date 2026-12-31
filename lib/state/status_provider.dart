@@ -175,22 +175,32 @@ final statusProvider = StreamProvider<TrackMateStatus>((ref) async* {
   });
 
   var wasOnline = false;
+  var resumeGracePending = false;
   control.consecutiveFailures = 0;
 
   while (!disposed) {
-    // Clear any stale reset flag queued before this poll starts.
-    control.consumeResetFlag();
+    // Capture any reset queued before this poll starts so a single post-resume
+    // Wi-Fi/Tailscale wake-up failure gets one quick grace retry before backoff.
+    if (control.consumeResetFlag()) {
+      resumeGracePending = true;
+    }
     final status = await client.fetchStatus();
     if (disposed) break;
     if (status == null && control.consumeResetFlag()) {
       // An in-flight pre-resume request failed as the client was reset; retry
       // immediately on the fresh HTTP client without counting a failure.
+      resumeGracePending = true;
       continue;
     }
     if (status != null) {
+      resumeGracePending = false;
       control.consecutiveFailures = 0;
       wasOnline = true;
       yield status;
+    } else if (resumeGracePending) {
+      resumeGracePending = false;
+      await control.waitCancellable(const Duration(milliseconds: 250));
+      continue;
     } else {
       control.consecutiveFailures++;
       if (wasOnline && control.consecutiveFailures < kOfflineFailureThreshold) {
