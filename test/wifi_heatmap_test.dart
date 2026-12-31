@@ -104,14 +104,14 @@ void main() {
       expect(await api.fetchWifiHeatmapPng(), isNull);
 
       code = 401;
-      expect(
+      await expectLater(
         () => api.fetchWifiHeatmapPng(),
         throwsA(isA<TrackMateApiException>()
             .having((e) => e.isUnauthorized, 'isUnauthorized', isTrue)),
       );
 
       code = 403;
-      expect(
+      await expectLater(
         () => api.fetchWifiSurveyStatus(),
         throwsA(isA<TrackMateApiException>()
             .having((e) => e.isForbidden, 'isForbidden', isTrue)),
