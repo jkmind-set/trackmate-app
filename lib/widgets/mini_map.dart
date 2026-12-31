@@ -120,6 +120,7 @@ class MiniMap extends ConsumerWidget {
                 child: AspectRatio(
                   aspectRatio: meta.width / meta.height,
                   child: Stack(
+                    key: const Key('mini_map_stack'),
                     fit: StackFit.expand,
                     children: [
                       Image.memory(

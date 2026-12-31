@@ -166,6 +166,7 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
+      container.listen(statusProvider, (prev, next) {});
 
       // Default OFF, zero fetches
       expect(container.read(wifiHeatmapProvider).enabled, isFalse);
@@ -264,11 +265,8 @@ void main() {
       expect(find.text('-40 dBm'), findsOneWidget);
 
       // Verify Stack child order: base_map_image < wifi_heatmap_overlay < map_overlay_painter
-      final stackFinder = find.ancestor(
-        of: find.byKey(const Key('wifi_heatmap_overlay')),
-        matching: find.byType(Stack),
-      );
-      final stack = tester.widget<Stack>(stackFinder.first);
+      final stack =
+          tester.widget<Stack>(find.byKey(const Key('mini_map_stack')));
       expect(stack.children.length, 3);
       expect(stack.children[0].key, const Key('base_map_image'));
       expect(stack.children[1], isA<Opacity>());
