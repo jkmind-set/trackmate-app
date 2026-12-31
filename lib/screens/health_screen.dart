@@ -72,11 +72,13 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(healthProvider.notifier).refresh(),
-        child: ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: () => ref.read(healthProvider.notifier).refresh(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+            children: [
             if (state.guestOrForbidden)
               _authBanner(state.error ?? 'Master API token required')
             else if (report == null && state.loading)
@@ -130,6 +132,7 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
               ),
             ],
           ],
+        ),
         ),
       ),
     );
