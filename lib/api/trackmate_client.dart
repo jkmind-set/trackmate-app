@@ -16,6 +16,7 @@ library;
 
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -262,6 +263,65 @@ class TrackMateStatus {
       activeShowTune: show?['tune'] as bool? ?? false,
       activeShowQuietOverride:
           show?['quiet_hours_overridden'] as bool? ?? false,
+    );
+  }
+}
+
+class WifiSurveyStatus {
+  const WifiSurveyStatus({
+    required this.active,
+    required this.mode,
+    required this.sampleCount,
+    this.sessionSamples = 0,
+    this.drops = const {},
+    this.rssiMin,
+    this.rssiMax,
+    this.rssiAvg,
+    this.band,
+    this.channel,
+    this.lastTimestamp,
+    this.lastRssi,
+    this.hasHeatmap = false,
+  });
+
+  final bool active;
+  final String mode;
+  final int sampleCount;
+  final int sessionSamples;
+  final Map<String, int> drops;
+  final double? rssiMin;
+  final double? rssiMax;
+  final double? rssiAvg;
+  final String? band;
+  final int? channel;
+  final String? lastTimestamp;
+  final double? lastRssi;
+  final bool hasHeatmap;
+
+  factory WifiSurveyStatus.fromJson(Map<String, dynamic> j) {
+    final rawDrops = j['drops'];
+    final parsedDrops = <String, int>{};
+    if (rawDrops is Map) {
+      rawDrops.forEach((k, v) {
+        if (k is String && v is num) {
+          parsedDrops[k] = v.toInt();
+        }
+      });
+    }
+    return WifiSurveyStatus(
+      active: j['active'] as bool? ?? false,
+      mode: j['mode'] as String? ?? 'idle',
+      sampleCount: (j['sample_count'] as num?)?.toInt() ?? 0,
+      sessionSamples: (j['session_samples'] as num?)?.toInt() ?? 0,
+      drops: parsedDrops,
+      rssiMin: (j['rssi_min'] as num?)?.toDouble(),
+      rssiMax: (j['rssi_max'] as num?)?.toDouble(),
+      rssiAvg: (j['rssi_avg'] as num?)?.toDouble(),
+      band: j['band'] as String?,
+      channel: (j['channel'] as num?)?.toInt(),
+      lastTimestamp: j['last_timestamp'] as String?,
+      lastRssi: (j['last_rssi'] as num?)?.toDouble(),
+      hasHeatmap: j['has_heatmap'] as bool? ?? false,
     );
   }
 }
@@ -543,4 +603,84 @@ class TrackMateClient {
       );
 
   Future<String> stopShow() => _post('/api/show/stop');
+
+  /// Fetches the master-only transparent Wi-Fi heatmap overlay PNG.
+  /// Returns null on HTTP 404 (no survey recorded yet); throws [TrackMateApiException]
+  /// on 401/403 auth failures.
+  Future<Uint8List?> fetchWifiHeatmapPng({String? band}) async {
+    final qs = (band != null && band.trim().isNotEmpty && band != 'all')
+        ? '?band=${Uri.encodeQueryComponent(band.trim())}'
+        : '';
+    final resp = await _http
+        .get(_uri('/api/wifi_heatmap.png$qs'), headers: _authHeaders)
+        .timeout(_getTimeout);
+    if (resp.statusCode == 404) {
+      return null;
+    }
+    if (resp.statusCode == 401) {
+      throw const TrackMateApiException(
+        'Unauthorized — check the API token in Settings',
+        statusCode: 401,
+        isUnauthorized: true,
+      );
+    }
+    if (resp.statusCode == 403) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/wifi_heatmap.png'),
+        statusCode: 403,
+        isForbidden: true,
+      );
+    }
+    if (resp.statusCode >= 400) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/wifi_heatmap.png'),
+        statusCode: resp.statusCode,
+      );
+    }
+    return resp.bodyBytes;
+  }
+
+  /// Fetches master-only Wi-Fi survey status (strictly BSSID-free).
+  Future<WifiSurveyStatus> fetchWifiSurveyStatus() async {
+    final resp = await _http
+        .get(_uri('/api/wifi_survey/status'), headers: _authHeaders)
+        .timeout(_getTimeout);
+    if (resp.statusCode == 401) {
+      throw const TrackMateApiException(
+        'Unauthorized — check the API token in Settings',
+        statusCode: 401,
+        isUnauthorized: true,
+      );
+    }
+    if (resp.statusCode == 403) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/wifi_survey/status'),
+        statusCode: 403,
+        isForbidden: true,
+      );
+    }
+    if (resp.statusCode >= 400) {
+      throw TrackMateApiException(
+        _extractError(resp, '/api/wifi_survey/status'),
+        statusCode: resp.statusCode,
+      );
+    }
+    return WifiSurveyStatus.fromJson(
+      jsonDecode(resp.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<String> startWifiSurvey({
+    String mode = 'continuous',
+    int? samples,
+  }) =>
+      _post(
+        '/api/wifi_survey/start',
+        body: {
+          'mode': mode,
+          if (samples != null) 'samples': samples,
+        },
+      );
+
+  Future<String> stopWifiSurvey() => _post('/api/wifi_survey/stop');
 }

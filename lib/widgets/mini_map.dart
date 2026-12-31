@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/trackmate_client.dart';
 import '../state/status_provider.dart';
+import '../state/wifi_heatmap_provider.dart';
 
 final mapPngProvider = FutureProvider<Uint8List?>((ref) async {
   final client = ref.watch(clientProvider);
@@ -38,7 +39,17 @@ class MiniMap extends ConsumerWidget {
         ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
     final rooms = ref.watch(roomsProvider).valueOrNull ?? const <Room>[];
     final png = ref.watch(mapPngProvider).valueOrNull;
+    final wifi = ref.watch(wifiHeatmapProvider);
     final meta = status.mapMeta;
+
+    ref.listen<WifiHeatmapState>(wifiHeatmapProvider, (prev, next) {
+      if (next.noticeMessage != null &&
+          next.noticeSeq != (prev?.noticeSeq ?? 0)) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(next.noticeMessage!)));
+      }
+    });
 
     if (!status.online || png == null || meta == null || meta.width == 0) {
       return const Center(
@@ -54,6 +65,48 @@ class MiniMap extends ConsumerWidget {
 
     return Column(
       children: [
+        if (!wifi.guestOrForbidden) ...[
+          Row(
+            children: [
+              FilterChip(
+                key: const Key('wifi_toggle_pill'),
+                avatar: wifi.loading
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        Icons.wifi,
+                        size: 16,
+                        color: wifi.enabled
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF94A3B8),
+                      ),
+                label: const Text('Wi-Fi'),
+                selected: wifi.enabled,
+                onSelected: wifi.loading
+                    ? null
+                    : (selected) =>
+                        ref.read(wifiHeatmapProvider.notifier).toggle(),
+              ),
+              if (wifi.enabled) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  key: const Key('wifi_refresh_button'),
+                  tooltip: 'Refresh Wi-Fi overlay',
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: wifi.loading
+                      ? null
+                      : () =>
+                          ref.read(wifiHeatmapProvider.notifier).refresh(),
+                ),
+              ],
+              const Spacer(),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
         Expanded(
           child: Center(
             child: ClipRRect(
@@ -71,10 +124,24 @@ class MiniMap extends ConsumerWidget {
                     children: [
                       Image.memory(
                         png,
-                        fit: BoxFit.fill,
+                        key: const Key('base_map_image'),
+                        fit: BoxFit.contain,
                         filterQuality: FilterQuality.none,
+                        gaplessPlayback: true,
                       ),
+                      if (wifi.enabled && wifi.pngBytes != null)
+                        Opacity(
+                          opacity: wifi.opacity,
+                          child: Image.memory(
+                            wifi.pngBytes!,
+                            key: const Key('wifi_heatmap_overlay'),
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.none,
+                            gaplessPlayback: true,
+                          ),
+                        ),
                       CustomPaint(
+                        key: const Key('map_overlay_painter'),
                         painter: _MapOverlayPainter(
                           meta: meta,
                           rooms: rooms,
@@ -88,6 +155,10 @@ class MiniMap extends ConsumerWidget {
             ),
           ),
         ),
+        if (wifi.enabled) ...[
+          const SizedBox(height: 8),
+          _wifiFooter(ref, wifi),
+        ],
         const SizedBox(height: 12),
         Container(
           width: double.infinity,
@@ -152,6 +223,96 @@ class MiniMap extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _wifiFooter(WidgetRef ref, WifiHeatmapState wifi) {
+    final st = wifi.status;
+    final avgText = st?.rssiAvg != null
+        ? 'avg ${st!.rssiAvg!.toStringAsFixed(0)} dBm'
+        : 'avg -- dBm';
+    final bandText = (st?.band != null && st!.band!.isNotEmpty)
+        ? st.band!
+        : 'All bands';
+    final countText = '${st?.sampleCount ?? 0} samples';
+
+    return Material(
+      color: const Color(0xFF131924),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Colors.white10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '$avgText · $bandText · $countText',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+                const Spacer(),
+                const Text(
+                  '-75',
+                  style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                ),
+                const SizedBox(width: 4),
+                Container(
+                  width: 64,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4),
+                    gradient: const LinearGradient(
+                      colors: [
+                        Color(0xFFEF4444),
+                        Color(0xFFF5C40F),
+                        Color(0xFF22C55E),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Text(
+                  '-40 dBm',
+                  style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                const Text(
+                  'Opacity',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                ),
+                Expanded(
+                  child: Slider(
+                    key: const Key('wifi_opacity_slider'),
+                    value: wifi.opacity,
+                    min: 0.2,
+                    max: 1.0,
+                    onChanged: (v) =>
+                        ref.read(wifiHeatmapProvider.notifier).setOpacity(v),
+                  ),
+                ),
+                Text(
+                  '${(wifi.opacity * 100).round()}%',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF94A3B8),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
