@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -9,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:trackmate_app/api/trackmate_client.dart';
 import 'package:trackmate_app/screens/home_screen.dart';
 import 'package:trackmate_app/state/status_provider.dart';
+import 'package:trackmate_app/widgets/mini_map.dart';
 
 class _TrackingMockClient extends MockClient {
   _TrackingMockClient(super.fn);
@@ -274,35 +277,212 @@ void main() {
       driveApi.close();
     });
 
-    test('fetchStatus resets HTTP client on ClientException and sends Connection: close',
+    test(
+        'fetchStatus sends Connection: close and does not close shared client for concurrent GETs on error',
+        () async {
+      final roomsGate = Completer<void>();
+      final createdClients = <_TrackingMockClient>[];
+      final seenConn = <String?>[];
+      var statusCalls = 0;
+
+      final api = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () {
+          final c = _TrackingMockClient((req) async {
+            seenConn.add(req.headers['Connection']);
+            if (req.url.path == '/api/rooms') {
+              await roomsGate.future;
+              return http.Response(
+                jsonEncode({
+                  'rooms': [
+                    {'id': 'study', 'name': 'Study', 'x': 1.0, 'y': 2.0, 'yaw': 0.0}
+                  ]
+                }),
+                200,
+              );
+            }
+            statusCalls++;
+            if (statusCalls == 1) {
+              throw http.ClientException('transient status failure');
+            }
+            return http.Response(
+              jsonEncode({'online': true, 'mood': 'idle', 'status_text': 'In Study'}),
+              200,
+            );
+          });
+          createdClients.add(c);
+          return c;
+        },
+      );
+      addTearDown(api.close);
+
+      final roomsFuture = api.fetchRooms();
+      final firstStatus = await api.fetchStatus();
+      expect(firstStatus, isNull);
+      expect(api.httpResetCount, 0);
+      expect(createdClients.length, 1);
+      expect(createdClients.first.closed, isFalse);
+
+      roomsGate.complete();
+      final rooms = await roomsFuture;
+      expect(rooms.length, 1);
+      expect(rooms.first.id, 'study');
+
+      final secondStatus = await api.fetchStatus();
+      expect(secondStatus, isNotNull);
+      expect(secondStatus!.online, isTrue);
+      expect(seenConn, everyElement('close'));
+    });
+
+    test('roomsProvider self-heals after initial fetchRooms ClientException',
         () async {
       var calls = 0;
-      final seenConn = <String?>[];
       final api = TrackMateClient(
         baseUrl: 'http://trackmate:8090',
         token: 'master-tok',
         httpClientFactory: () => _TrackingMockClient((req) async {
-          seenConn.add(req.headers['Connection']);
           calls++;
-          if (calls == 1) {
-            throw http.ClientException('stale socket');
+          if (calls <= 2) {
+            throw http.ClientException('rooms attempt $calls dropped');
           }
           return http.Response(
-            jsonEncode({'online': true, 'mood': 'idle', 'status_text': 'In Study'}),
+            jsonEncode({
+              'rooms': [
+                {'id': 'study', 'name': 'Study', 'x': 1.0, 'y': 2.0, 'yaw': 0.0},
+                {'id': 'hall', 'name': 'Hall', 'x': 0.0, 'y': 0.0, 'yaw': 0.0},
+              ]
+            }),
             200,
           );
         }),
       );
       addTearDown(api.close);
 
-      final first = await api.fetchStatus();
-      expect(first, isNull);
-      expect(api.httpResetCount, 1);
+      const online = TrackMateStatus(
+        online: true,
+        mood: 'idle',
+        statusText: 'In Study',
+        moving: false,
+        localizing: false,
+        navState: 'idle',
+        charging: false,
+        lowBattery: false,
+        batteryStale: false,
+      );
 
-      final second = await api.fetchStatus();
-      expect(second, isNotNull);
-      expect(second!.online, isTrue);
-      expect(seenConn, ['close', 'close']);
+      final container = ProviderContainer(
+        overrides: [
+          clientProvider.overrideWithValue(api),
+          statusProvider.overrideWith((ref) => Stream.value(online)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Wait for statusProvider to emit online so roomsProvider fetches.
+      await container.read(statusProvider.future);
+      final rooms = await container.read(roomsProvider.future);
+      expect(calls, 3);
+      expect(rooms.map((r) => r.id).toList(), ['study', 'hall']);
+    });
+
+    test('mapPngProvider self-heals after initial fetchMapPng ClientException',
+        () async {
+      final tinyPng = Uint8List.fromList(base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      ));
+      var calls = 0;
+      final api = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          calls++;
+          if (calls <= 2) {
+            throw http.ClientException('map attempt $calls dropped');
+          }
+          return http.Response.bytes(tinyPng, 200);
+        }),
+      );
+      addTearDown(api.close);
+
+      const online = TrackMateStatus(
+        online: true,
+        mood: 'idle',
+        statusText: 'In Study',
+        moving: false,
+        localizing: false,
+        navState: 'idle',
+        charging: false,
+        lowBattery: false,
+        batteryStale: false,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          clientProvider.overrideWithValue(api),
+          statusProvider.overrideWith((ref) => Stream.value(online)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(statusProvider.future);
+      final png = await container.read(mapPngProvider.future);
+      expect(calls, 3);
+      expect(png, isNotNull);
+      expect(png, tinyPng);
+    });
+
+    test(
+        'fetchWifiHeatmapPng retries once on ClientException without resetting client and never retries 404/401/403',
+        () async {
+      final tinyPng = Uint8List.fromList(base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      ));
+      var calls = 0;
+      final api = TrackMateClient(
+        baseUrl: 'http://trackmate:8090',
+        token: 'master-tok',
+        httpClientFactory: () => _TrackingMockClient((req) async {
+          calls++;
+          if (calls == 1) {
+            throw http.ClientException('transient drop');
+          }
+          return http.Response.bytes(tinyPng, 200);
+        }),
+      );
+
+      final bytes = await api.fetchWifiHeatmapPng();
+      expect(bytes, tinyPng);
+      expect(calls, 2);
+      expect(api.httpResetCount, 0);
+      api.close();
+
+      for (final code in [404, 401, 403]) {
+        var statusCalls = 0;
+        final errApi = TrackMateClient(
+          baseUrl: 'http://trackmate:8090',
+          token: 'tok',
+          httpClientFactory: () => _TrackingMockClient((req) async {
+            statusCalls++;
+            return http.Response(
+              jsonEncode({'ok': false, 'error': 'status $code'}),
+              code,
+            );
+          }),
+        );
+        if (code == 404) {
+          expect(await errApi.fetchWifiHeatmapPng(), isNull);
+        } else {
+          await expectLater(
+            errApi.fetchWifiHeatmapPng(),
+            throwsA(isA<TrackMateApiException>()
+                .having((e) => e.statusCode, 'statusCode', code)),
+          );
+        }
+        expect(statusCalls, 1, reason: 'HTTP $code must not be retried');
+        expect(errApi.httpResetCount, 0);
+        errApi.close();
+      }
     });
   });
 }

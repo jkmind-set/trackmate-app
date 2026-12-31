@@ -371,7 +371,9 @@ class TrackMateClient {
 
   int get httpResetCount => _httpResetCount;
 
-  static const _getTimeout = Duration(milliseconds: 2500);
+  static const _getTimeout = Duration(milliseconds: 3000);
+  static const _roomsTimeout = Duration(milliseconds: 4000);
+  static const _heavyGetTimeout = Duration(milliseconds: 6000);
   static const _postTimeout = Duration(seconds: 5);
   static const _baseHeaders = {'Connection': 'close'};
 
@@ -446,6 +448,33 @@ class TrackMateClient {
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
+  Future<http.Response> _getWithRetry(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Duration timeout,
+    int maxAttempts = 2,
+    Duration retryDelay = const Duration(milliseconds: 200),
+  }) async {
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        return await _http.get(uri, headers: headers).timeout(timeout);
+      } on http.ClientException {
+        if (attempt + 1 < maxAttempts) {
+          await Future<void>.delayed(retryDelay);
+          continue;
+        }
+        rethrow;
+      } on TimeoutException {
+        if (attempt + 1 < maxAttempts) {
+          await Future<void>.delayed(retryDelay);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw StateError('Unreachable');
+  }
+
   /// Returns null when TrackMate is unreachable (powered off / off Wi-Fi).
   Future<TrackMateStatus?> fetchStatus() async {
     if (baseUrl.isEmpty) return null;
@@ -457,17 +486,18 @@ class TrackMateClient {
       return TrackMateStatus.fromJson(
           jsonDecode(resp.body) as Map<String, dynamic>);
     } catch (_) {
-      // Transport failure (ClientException / TimeoutException / broken socket):
-      // drop pooled sockets so the next poll connects cleanly.
-      resetHttpClient();
+      // Do not close the shared client here: concurrent GETs (rooms, map,
+      // Wi-Fi heatmap) share it and every request already sends Connection: close.
       return null;
     }
   }
 
   Future<List<Room>> fetchRooms() async {
-    final resp = await _http
-        .get(_uri('/api/rooms'), headers: _baseHeaders)
-        .timeout(_getTimeout);
+    final resp = await _getWithRetry(
+      _uri('/api/rooms'),
+      headers: _baseHeaders,
+      timeout: _roomsTimeout,
+    );
     if (resp.statusCode != 200) {
       throw TrackMateApiException(
         'Failed to load rooms (HTTP ${resp.statusCode})',
@@ -482,9 +512,11 @@ class TrackMateClient {
   }
 
   Future<List<int>> fetchMapPng() async {
-    final resp = await _http
-        .get(_uri('/api/map.png'), headers: _baseHeaders)
-        .timeout(const Duration(milliseconds: 2500));
+    final resp = await _getWithRetry(
+      _uri('/api/map.png'),
+      headers: _baseHeaders,
+      timeout: _heavyGetTimeout,
+    );
     if (resp.statusCode != 200) {
       throw TrackMateApiException(
         'Failed to load map (HTTP ${resp.statusCode})',
@@ -661,9 +693,11 @@ class TrackMateClient {
     final qs = (band != null && band.trim().isNotEmpty && band != 'all')
         ? '?band=${Uri.encodeQueryComponent(band.trim())}'
         : '';
-    final resp = await _http
-        .get(_uri('/api/wifi_heatmap.png$qs'), headers: _authHeaders)
-        .timeout(_getTimeout);
+    final resp = await _getWithRetry(
+      _uri('/api/wifi_heatmap.png$qs'),
+      headers: _authHeaders,
+      timeout: _heavyGetTimeout,
+    );
     if (resp.statusCode == 404) {
       return null;
     }
@@ -692,9 +726,11 @@ class TrackMateClient {
 
   /// Fetches master-only Wi-Fi survey status (strictly BSSID-free).
   Future<WifiSurveyStatus> fetchWifiSurveyStatus() async {
-    final resp = await _http
-        .get(_uri('/api/wifi_survey/status'), headers: _authHeaders)
-        .timeout(_getTimeout);
+    final resp = await _getWithRetry(
+      _uri('/api/wifi_survey/status'),
+      headers: _authHeaders,
+      timeout: _roomsTimeout,
+    );
     if (resp.statusCode == 401) {
       throw const TrackMateApiException(
         'Unauthorized — check the API token in Settings',

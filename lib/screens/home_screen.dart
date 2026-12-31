@@ -129,7 +129,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget build(BuildContext context) {
     final status =
         ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
-    final rooms = ref.watch(roomsProvider).valueOrNull ?? const <Room>[];
+    final roomsAsync = ref.watch(roomsProvider);
+    final rooms = roomsAsync.valueOrNull ?? const <Room>[];
 
     return Scaffold(
       backgroundColor: const Color(0xFF090C12),
@@ -169,7 +170,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             _runningShowBanner(status),
           Expanded(
             child: _tab == 0
-                ? _faceTab(status, rooms)
+                ? _faceTab(status, rooms, roomsLoading: roomsAsync.isLoading)
                 : _tab == 1
                     ? Padding(
                         padding: const EdgeInsets.all(12),
@@ -331,7 +332,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  Widget _faceTab(TrackMateStatus status, List<Room> rooms) {
+  Widget _faceTab(
+    TrackMateStatus status,
+    List<Room> rooms, {
+    bool roomsLoading = false,
+  }) {
     final isNavigating = status.navState == 'navigating';
 
     return ListView(
@@ -380,15 +385,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ),
             ],
           )
+        else if (!status.online)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              'Connect to TrackMate Wi-Fi to load rooms',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF94A3B8)),
+            ),
+          )
+        else if (roomsLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              'Loading rooms...',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFF94A3B8)),
+            ),
+          )
         else
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Text(
-              status.online
-                  ? 'Loading rooms...'
-                  : 'Connect to TrackMate Wi-Fi to load rooms',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF94A3B8)),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              children: [
+                const Text(
+                  'Could not load rooms',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF94A3B8)),
+                ),
+                TextButton(
+                  key: const Key('rooms_retry_button'),
+                  onPressed: () =>
+                      ref.read(roomsRefreshTickProvider.notifier).state++,
+                  child: const Text('Retry'),
+                ),
+              ],
             ),
           ),
         const SizedBox(height: 16),

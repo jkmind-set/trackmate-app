@@ -16,15 +16,15 @@ import '../state/wifi_heatmap_provider.dart';
 
 final mapPngProvider = FutureProvider<Uint8List?>((ref) async {
   final client = ref.watch(clientProvider);
-  if (client == null) return null;
   final isOnline =
       ref.watch(statusProvider.select((s) => s.valueOrNull?.online ?? false));
-  if (!isOnline) return null;
-  try {
-    return Uint8List.fromList(await client.fetchMapPng());
-  } catch (_) {
-    return null;
-  }
+  ref.watch(mapRefreshTickProvider);
+  if (client == null || !isOnline) return null;
+  return fetchWithCancellableRetry<Uint8List?>(
+    ref: ref,
+    fetch: () async => Uint8List.fromList(await client.fetchMapPng()),
+    fallback: null,
+  );
 });
 
 class MiniMap extends ConsumerWidget {
@@ -38,7 +38,8 @@ class MiniMap extends ConsumerWidget {
     final status =
         ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
     final rooms = ref.watch(roomsProvider).valueOrNull ?? const <Room>[];
-    final png = ref.watch(mapPngProvider).valueOrNull;
+    final mapAsync = ref.watch(mapPngProvider);
+    final png = mapAsync.valueOrNull;
     final wifi = ref.watch(wifiHeatmapProvider);
     final meta = status.mapMeta;
 
@@ -51,11 +52,47 @@ class MiniMap extends ConsumerWidget {
       }
     });
 
-    if (!status.online || png == null || meta == null || meta.width == 0) {
+    if (!status.online || meta == null || meta.width == 0) {
       return const Center(
         child: Text(
           'Map unavailable — TrackMate offline?',
           style: TextStyle(color: Color(0xFF94A3B8)),
+        ),
+      );
+    }
+
+    if (png == null) {
+      if (mapAsync.isLoading) {
+        return const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(strokeWidth: 2),
+              SizedBox(height: 12),
+              Text(
+                'Loading map...',
+                style: TextStyle(color: Color(0xFF94A3B8)),
+              ),
+            ],
+          ),
+        );
+      }
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Map failed to load',
+              style: TextStyle(color: Color(0xFF94A3B8)),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('map_retry_button'),
+              onPressed: () =>
+                  ref.read(mapRefreshTickProvider.notifier).state++,
+              child: const Text('Retry'),
+            ),
+          ],
         ),
       );
     }

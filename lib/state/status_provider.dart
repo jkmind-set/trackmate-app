@@ -65,6 +65,65 @@ final clientProvider = Provider<TrackMateClient?>((ref) {
 /// Bump this counter after sending a command to trigger an immediate status poll.
 final statusRefreshTickProvider = StateProvider<int>((ref) => 0);
 
+/// Bump these counters on manual retry or app resume to re-fetch rooms/map assets.
+final roomsRefreshTickProvider = StateProvider<int>((ref) => 0);
+final mapRefreshTickProvider = StateProvider<int>((ref) => 0);
+
+/// Retries a fetch with cancellable linear backoff tied to [ref]'s lifecycle so
+/// widget unmounts never leak pending timers and valid HTTP 200 responses return
+/// immediately without retrying.
+Future<T> fetchWithCancellableRetry<T>({
+  required Ref ref,
+  required Future<T> Function() fetch,
+  required T fallback,
+  int maxAttempts = 6,
+  Duration baseDelay = const Duration(milliseconds: 500),
+}) async {
+  var disposed = false;
+  Timer? activeTimer;
+  Completer<bool>? activeWait;
+
+  ref.onDispose(() {
+    disposed = true;
+    activeTimer?.cancel();
+    activeTimer = null;
+    final wait = activeWait;
+    if (wait != null && !wait.isCompleted) {
+      wait.complete(false);
+    }
+    activeWait = null;
+  });
+
+  for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    if (disposed) return fallback;
+    try {
+      return await fetch();
+    } catch (_) {
+      if (disposed || attempt + 1 >= maxAttempts) {
+        return fallback;
+      }
+      final delay = baseDelay * (attempt + 1);
+      final wait = Completer<bool>();
+      activeWait = wait;
+      activeTimer = Timer(delay, () {
+        if (!wait.isCompleted) {
+          wait.complete(true);
+        }
+      });
+      final shouldContinue = await wait.future;
+      activeTimer?.cancel();
+      activeTimer = null;
+      if (identical(activeWait, wait)) {
+        activeWait = null;
+      }
+      if (!shouldContinue || disposed) {
+        return fallback;
+      }
+    }
+  }
+  return fallback;
+}
+
 /// Number of consecutive failed status polls before flipping the UI to offline.
 /// Prevents a single transient Wi-Fi/Tailscale blip from flashing "Offline".
 const int kOfflineFailureThreshold = 3;
@@ -148,11 +207,16 @@ final statusPollControlProvider = Provider<StatusPollControl>((ref) {
   return control;
 });
 
-/// Resets the HTTP client, clears offline failure/backoff state, and wakes the
-/// status poller immediately when the app returns to the foreground.
+/// Resets the HTTP client, clears offline failure/backoff state, wakes the
+/// status poller immediately, and retries empty/missing rooms and map assets
+/// when the app returns to the foreground.
 void handleAppResumedReconnect(WidgetRef ref) {
   ref.read(clientProvider)?.resetHttpClient();
   ref.read(statusPollControlProvider).triggerImmediatePoll(resetFailures: true);
+  if ((ref.read(roomsProvider).valueOrNull ?? const <Room>[]).isEmpty) {
+    ref.read(roomsRefreshTickProvider.notifier).state++;
+  }
+  ref.read(mapRefreshTickProvider.notifier).state++;
 }
 
 /// Live status stream. Emits [TrackMateStatus.offline] after
@@ -219,14 +283,14 @@ final statusProvider = StreamProvider<TrackMateStatus>((ref) async* {
 
 final roomsProvider = FutureProvider<List<Room>>((ref) async {
   final client = ref.watch(clientProvider);
-  if (client == null) return const [];
-  // Re-fetch when TrackMate comes online.
+  // Re-fetch when TrackMate comes online or when a retry/resume tick bumps.
   final isOnline =
       ref.watch(statusProvider.select((s) => s.valueOrNull?.online ?? false));
-  if (!isOnline) return const [];
-  try {
-    return await client.fetchRooms();
-  } catch (_) {
-    return const [];
-  }
+  ref.watch(roomsRefreshTickProvider);
+  if (client == null || !isOnline) return const [];
+  return fetchWithCancellableRetry<List<Room>>(
+    ref: ref,
+    fetch: client.fetchRooms,
+    fallback: const <Room>[],
+  );
 });
