@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,8 @@ import 'package:http/http.dart' as http;
 import '../api/trackmate_client.dart';
 import '../state/status_provider.dart';
 import 'mjpeg_parser.dart';
+import 'web_mjpeg_view_stub.dart'
+    if (dart.library.js_interop) 'web_mjpeg_view.dart';
 
 enum CameraMode { live, snapshot }
 
@@ -76,7 +79,10 @@ class _CameraViewState extends ConsumerState<CameraView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final resumed = state == AppLifecycleState.resumed;
+    final resumed = kIsWeb
+        ? (state == AppLifecycleState.resumed ||
+            state == AppLifecycleState.inactive)
+        : state == AppLifecycleState.resumed;
     if (resumed == _appResumed) return;
     _appResumed = resumed;
     _syncPlayback();
@@ -91,6 +97,27 @@ class _CameraViewState extends ConsumerState<CameraView>
   }
 
   void _syncPlayback() {
+    if (kIsWeb) {
+      _stopStream();
+      if (_shouldStream) {
+        if (mounted) {
+          setState(() {
+            _connecting = true;
+            _error = null;
+          });
+        }
+      } else {
+        if (mounted) setState(() {});
+        if (widget.active &&
+            _appResumed &&
+            _mode == CameraMode.snapshot &&
+            _frame == null &&
+            !_snapshotLoading) {
+          _fetchSnapshot();
+        }
+      }
+      return;
+    }
     if (_shouldStream) {
       _startStream();
     } else {
@@ -103,6 +130,18 @@ class _CameraViewState extends ConsumerState<CameraView>
         _fetchSnapshot();
       }
     }
+  }
+
+  void _reconnectLive() {
+    if (kIsWeb) {
+      setState(() {
+        _streamEpoch++;
+        _connecting = true;
+        _error = null;
+      });
+      return;
+    }
+    _startStream();
   }
 
   void _stopStream() {
@@ -273,6 +312,8 @@ class _CameraViewState extends ConsumerState<CameraView>
     final status =
         ref.watch(statusProvider).valueOrNull ?? TrackMateStatus.offline;
     final client = ref.watch(clientProvider);
+    final webStreamUri =
+        (kIsWeb && _shouldStream) ? client?.cameraStreamUri() : null;
 
     final badgeColor = !widget.active || !_appResumed
         ? const Color(0xFF64748B)
@@ -308,7 +349,7 @@ class _CameraViewState extends ConsumerState<CameraView>
                     if (_mode == CameraMode.snapshot) {
                       _fetchSnapshot();
                     } else if (_error != null) {
-                      _startStream();
+                      _reconnectLive();
                     }
                   }
                 : null,
@@ -322,7 +363,29 @@ class _CameraViewState extends ConsumerState<CameraView>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (_frame != null)
+                  if (webStreamUri != null && _error == null)
+                    WebMjpegView(
+                      key: ValueKey('$_streamEpoch:$webStreamUri'),
+                      url: webStreamUri.toString(),
+                      onConnected: () {
+                        if (!mounted || (!_connecting && _error == null)) {
+                          return;
+                        }
+                        setState(() {
+                          _connecting = false;
+                          _error = null;
+                        });
+                      },
+                      onError: () {
+                        if (!mounted) return;
+                        setState(() {
+                          _connecting = false;
+                          _error =
+                              'Cannot reach camera (:8080) — check Settings or try Snapshot';
+                        });
+                      },
+                    )
+                  else if (_frame != null)
                     Image.memory(
                       _frame!,
                       fit: BoxFit.contain,
@@ -454,7 +517,7 @@ class _CameraViewState extends ConsumerState<CameraView>
               onPressed: status.online
                   ? () {
                       if (_mode == CameraMode.live) {
-                        _startStream();
+                        _reconnectLive();
                       } else {
                         _fetchSnapshot();
                       }
