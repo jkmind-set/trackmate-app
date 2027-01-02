@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 class DriveVelocity {
@@ -549,7 +550,8 @@ class TrackMateClient {
   static const _roomsTimeout = Duration(milliseconds: 4000);
   static const _heavyGetTimeout = Duration(milliseconds: 6000);
   static const _postTimeout = Duration(seconds: 5);
-  static const _baseHeaders = {'Connection': 'close'};
+  static const Map<String, String> _baseHeaders =
+      kIsWeb ? <String, String>{} : {'Connection': 'close'};
 
   /// Live boot configuration for TrackMate's Aurora 930 RGB stream via web_video_server.
   static const int defaultCameraPort = 8080;
